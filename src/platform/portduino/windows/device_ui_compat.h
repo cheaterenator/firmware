@@ -5,6 +5,14 @@
 // leaves out. Each belongs upstream in the library that uses it.
 #ifdef _WIN32
 
+// 64-bit off_t everywhere, as on 64-bit Linux. Being force-included, the <string.h> below
+// fixes off_t before any source gets to choose: PosixStorage.cpp's own
+// `#define _FILE_OFFSET_BITS 64` then still maps stat() to stat64, which writes a 56-byte
+// struct into a 48-byte `struct stat` and smashes the caller's saved registers.
+#ifndef _FILE_OFFSET_BITS
+#define _FILE_OFFSET_BITS 64
+#endif
+
 // localtime_r() and gmtime_r(): MinGW declares them only when asked, before <time.h>.
 #ifndef _POSIX_THREAD_SAFE_FUNCTIONS
 #define _POSIX_THREAD_SAFE_FUNCTIONS 200112L
