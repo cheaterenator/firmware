@@ -94,6 +94,9 @@ template <class T> class LR20x0Interface : public RadioLibInterface
     /** Empty the RX FIFO of a frame nothing read out: RadioLib empties it only at the end of readData() */
     void discardUnreadRxFrame() override;
 
+    /** DC-DC regulator after every begin(), LDO if the variant defines LR2021_REGULATOR_LDO. Warn-only. */
+    void applyRegulator();
+
   private:
     /** The chip's TX FIFO fill level in bytes; false on SPI failure */
     bool readTxFifoLevel(uint16_t &level);

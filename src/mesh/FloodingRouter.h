@@ -78,6 +78,9 @@ class FloodingRouter : public Router
      * the originator's own LoRa transmission; relaying again on that copy puts our relay on the air twice. */
     static bool isOriginatorRetransmission(const meshtastic_MeshPacket *p, bool wasHeardOverLora);
 
+    // CLIENT_BASE: true while a favorited direct neighbor has not been heard relaying this broadcast itself
+    bool favoriteMayHaveMissedBroadcast(const meshtastic_MeshPacket *p);
+
     // Return true if we are a rebroadcaster
     bool isRebroadcaster();
 };

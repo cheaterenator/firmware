@@ -11,7 +11,10 @@ echo "prebuilt binaries for your computer into nanopb-0.4.9"
 # added to a temporary copy of it, which is what gets generated. The copy sits next to protobufs/ so the
 # relative paths below stay the same (and need no MSYS path conversion on Windows).
 TMP_PROTOS=$(mktemp -d "$PWD/.regen-protos.XXXXXX")
-trap 'rm -rf "$TMP_PROTOS"' EXIT
+# protoc-gen-fieldmeta (needs Go) emits the field_metadata registry; firmware keeps only `sensitive`.
+FIELDMETA_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_PROTOS" "$FIELDMETA_DIR"' EXIT
+go -C protobufs/tools/protoc-gen-fieldmeta build -o "$FIELDMETA_DIR/protoc-gen-fieldmeta" .
 cp -R protobufs/meshtastic "$TMP_PROTOS/"
 awk '
     /^package meshtastic;/ { print; print "import \"meshtastic/ondemand.proto\";"; next }
@@ -32,7 +35,11 @@ fi
 
 # the nanopb tool seems to require that the .options file be in the current directory!
 cd "$TMP_PROTOS"
-../nanopb-0.4.9/generator-bin/protoc --experimental_allow_proto3_optional "--nanopb_out=-S.cpp -v:../src/mesh/generated/" -I=. -I=../protobufs-private meshtastic/*.proto
+../nanopb-0.4.9/generator-bin/protoc --experimental_allow_proto3_optional \
+	"--plugin=protoc-gen-fieldmeta=$FIELDMETA_DIR/protoc-gen-fieldmeta" \
+	"--nanopb_out=-S.cpp -v:../src/mesh/generated/" \
+	"--fieldmeta_out=target=c,attributes=sensitive:../src/mesh/generated/" \
+	-I=. -I=../protobufs-private meshtastic/*.proto
 cd ..
 
 # protobufs-private/ holds our own portnum(s) and messages that have no place in

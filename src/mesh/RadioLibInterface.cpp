@@ -80,7 +80,7 @@ void LockingArduinoHal::spiTransfer(uint8_t *out, size_t len, uint8_t *in)
 
 RadioLibInterface::RadioLibInterface(LockingArduinoHal *hal, RADIOLIB_PIN_TYPE cs, RADIOLIB_PIN_TYPE irq, RADIOLIB_PIN_TYPE rst,
                                      RADIOLIB_PIN_TYPE busy, PhysicalLayer *_iface)
-    : NotifiedWorkerThread("RadioIf"), module(hal, cs, irq, rst, busy), iface(_iface)
+    : NotifiedWorkerThread("RadioIf"), csPin(cs), module(hal, cs, irq, rst, busy), iface(_iface)
 {
     instance = this;
 
@@ -159,6 +159,16 @@ void INTERRUPT_ATTR RadioLibInterface::isrTxLevel0()
 /** Our ISR code currently needs this to find our active instance
  */
 RadioLibInterface *RadioLibInterface::instance;
+
+bool RadioLibInterface::usesPin(uint32_t pin) const
+{
+    const uint32_t pins[] = {csPin, module.getIrq(), module.getRst(), module.getGpio(), rfSwitchRxPin, rfSwitchTxPin};
+    for (uint32_t p : pins) {
+        if (p != RADIOLIB_NC && p == pin)
+            return true;
+    }
+    return false;
+}
 
 /** At most one busyRx deferral line per this interval; the line carries the count it stands for. */
 #define BUSY_RX_LOG_INTERVAL_MS 30000
@@ -321,6 +331,7 @@ ErrorCode RadioLibInterface::send(meshtastic_MeshPacket *p)
     printPacket("enqueue for send", p);
 
     LOG_TRACE("txGood=%d,txRelay=%d,rxGood=%d,rxBad=%d", txGood, txRelay, rxGood, rxBad);
+    const meshtastic_MeshPacket *prevFront = txQueue.getFront();
     bool dropped = false;
     ErrorCode res = txQueue.enqueue(p, &dropped) ? ERRNO_OK : ERRNO_UNKNOWN;
 
@@ -334,8 +345,10 @@ ErrorCode RadioLibInterface::send(meshtastic_MeshPacket *p)
     }
 
     // set (random) transmit delay to let others reconfigure their radio,
-    // to avoid collisions and implement timing-based flooding
-    setTransmitDelay();
+    // to avoid collisions and implement timing-based flooding.
+    // Only allow shortening a pending TX timer when the front packet changed so
+    // queuing behind an existing front packet does not re-roll its contention delay.
+    setTransmitDelay(txQueue.getFront() != prevFront);
 
     return res;
 #else
@@ -730,7 +743,7 @@ void RadioLibInterface::onNotify(uint32_t notification)
     }
 }
 
-void RadioLibInterface::setTransmitDelay()
+void RadioLibInterface::setTransmitDelay(bool allowShorten)
 {
     meshtastic_MeshPacket *p = txQueue.getFront();
     if (!p) {
@@ -748,42 +761,42 @@ void RadioLibInterface::setTransmitDelay()
         // the clock: late packets stayed queued for many minutes and the full queue dropped fresh traffic behind them.
         const uint32_t now = Time::getMillis();
         if (!Throttle::deadlinePassedAt(now, p->tx_after)) {
-            scheduleTransmitDelayCompleted(p->tx_after - now);
+            scheduleTransmitDelayCompleted(p->tx_after - now, allowShorten);
         } else {
             // The window is over and every other relay has had its turn, so only a plain channel-utilization
             // backoff is left - drawn afresh each time the channel was busy, as for a packet of our own.
-            scheduleTransmitDelayCompleted(getTxDelayMsec());
+            scheduleTransmitDelayCompleted(getTxDelayMsec(), allowShorten);
         }
     } else if (isLocallyOriginated(p)) {
         // Our own packet, so nothing to defer to: just the plain channel-utilization backoff.
-        startTransmitTimer(true);
+        startTransmitTimer(true, allowShorten);
     } else {
         // Relaying another node's packet, whatever transport carried it to us. Back off on the
         // SNR-weighted scale so we stay behind the originator - see isLocallyOriginated().
         LOG_TRACE("Relay tx delay. hop_limit:%d rx_snr:%f transport:%u", p->hop_limit, p->rx_snr, p->transport_mechanism);
-        startTransmitTimerRebroadcast(p);
+        startTransmitTimerRebroadcast(p, allowShorten);
     }
 }
 
-void RadioLibInterface::startTransmitTimer(bool withDelay)
+void RadioLibInterface::startTransmitTimer(bool withDelay, bool allowShorten)
 {
     // If we have work to do and the timer wasn't already scheduled, schedule it now
     if (!txQueue.empty()) {
         uint32_t delay = !withDelay ? 1 : getTxDelayMsec();
-        scheduleTransmitDelayCompleted(delay); // This will implicitly enable
+        scheduleTransmitDelayCompleted(delay, allowShorten); // This will implicitly enable
     }
 }
 
-void RadioLibInterface::startTransmitTimerRebroadcast(meshtastic_MeshPacket *p)
+void RadioLibInterface::startTransmitTimerRebroadcast(meshtastic_MeshPacket *p, bool allowShorten)
 {
     // If we have work to do and the timer wasn't already scheduled, schedule it now
     if (!txQueue.empty()) {
         uint32_t delay = getTxDelayMsecWeighted(p);
-        scheduleTransmitDelayCompleted(delay); // This will implicitly enable
+        scheduleTransmitDelayCompleted(delay, allowShorten); // This will implicitly enable
     }
 }
 
-void RadioLibInterface::scheduleTransmitDelayCompleted(uint32_t delay)
+void RadioLibInterface::scheduleTransmitDelayCompleted(uint32_t delay, bool allowShorten)
 {
     // Where the driver wants it, fire at once so the radio thread writes the payload while RX runs, then wait out the
     // rest of the backoff
@@ -792,7 +805,11 @@ void RadioLibInterface::scheduleTransmitDelayCompleted(uint32_t delay)
         txStageDueMs = Time::timerEndsAtMillis(delay);
         delay = 1;
     }
-    notifyLater(delay, TRANSMIT_DELAY_COMPLETED, txTimerOverwrite);
+    if (allowShorten) {
+        notifyLaterOrShorten(delay, TRANSMIT_DELAY_COMPLETED, txTimerOverwrite);
+    } else {
+        notifyLater(delay, TRANSMIT_DELAY_COMPLETED, txTimerOverwrite);
+    }
 }
 
 /**
@@ -803,6 +820,12 @@ void RadioLibInterface::clampToLateRebroadcastWindow(NodeNum from, PacketId id)
     // Look for non-late packets only, so we don't do this twice!
     meshtastic_MeshPacket *p = txQueue.remove(from, id, true, false);
     if (p) {
+        if (shouldRebroadcastEarlyLikeRouter(p)) {
+            // Keep the early slot, a late relay would defeat its purpose
+            if (!txQueue.enqueue(p))
+                packetPool.release(p);
+            return;
+        }
         p->tx_after = Time::timerEndsAtMillis(getTxDelayMsecWeightedWorst(p->rx_snr));
         bool dropped = false;
         if (txQueue.enqueue(p, &dropped)) {

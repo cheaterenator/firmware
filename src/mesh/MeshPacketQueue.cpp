@@ -163,6 +163,14 @@ static bool lateYieldsTo(const meshtastic_MeshPacket *q, const meshtastic_MeshPa
            (uint32_t)(now - q->tx_after) < (uint32_t)(now - p->tx_after);
 }
 
+// Whether late packet 'a' is further past its deadline than late packet 'b'. A deadline still ahead is never overdue.
+static bool moreOverdue(const meshtastic_MeshPacket *a, const meshtastic_MeshPacket *b, uint32_t now)
+{
+    if (!Throttle::deadlinePassedAt(now, a->tx_after))
+        return false;
+    return !Throttle::deadlinePassedAt(now, b->tx_after) || (uint32_t)(now - a->tx_after) > (uint32_t)(now - b->tx_after);
+}
+
 /**
  * Attempt to find a packet in the queue to give up for the provided one, and replace it: a late packet of the same or
  * lower priority first, and only then a lower-priority packet nobody has relayed yet.
@@ -180,14 +188,21 @@ bool MeshPacketQueue::replaceLowerPriorityPacket(meshtastic_MeshPacket *p)
     };
 
     // Every late packet is a candidate, not only the back one: that is the one clamped last, so the likeliest to still
-    // be inside its window. Searched from the back, so the lowest-priority one goes.
+    // be inside its window. The lowest priority goes; among equals the most overdue one, whose copy another node put on
+    // air longest ago, and with none overdue the one furthest back.
     const uint32_t now = Time::getMillis();
+    auto victim = queue.rend();
     for (auto it = queue.rbegin(); it != queue.rend(); ++it) {
-        if ((*it)->tx_after && lateYieldsTo(*it, p, now)) {
-            LOG_WARN("Dropping late packet 0x%08x with TX delay %dms to make room in the TX queue for packet 0x%08x", (*it)->id,
-                     (int32_t)((*it)->tx_after - now), p->id);
-            return replace(it);
-        }
+        if (!(*it)->tx_after || !lateYieldsTo(*it, p, now))
+            continue;
+        if (victim == queue.rend() || (*it)->priority < (*victim)->priority ||
+            ((*it)->priority == (*victim)->priority && moreOverdue(*it, *victim, now)))
+            victim = it;
+    }
+    if (victim != queue.rend()) {
+        LOG_WARN("Dropping late packet 0x%08x with TX delay %dms to make room in the TX queue for packet 0x%08x", (*victim)->id,
+                 (int32_t)((*victim)->tx_after - now), p->id);
+        return replace(victim);
     }
 
     // The last packet that is not late is the lowest-priority one of them
