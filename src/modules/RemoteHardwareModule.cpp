@@ -5,6 +5,7 @@
 #include "configuration.h"
 #include "gps/RTC.h"
 #include "main.h"
+#include "mesh/AdminKeys.h"
 #include <Throttle.h>
 
 #ifdef MESHTASTIC_REMOTE_HARDWARE_PERSIST_GPIO
@@ -20,6 +21,21 @@
 // don't generate more messages than the net can send. So we limit watch messages to
 // a max of one change per 30 seconds
 #define WATCH_INTERVAL_MSEC (30 * 1000)
+
+// Opt-in: also accept commands as a PKI DM from a node whose key is in security.admin_key.
+// PKI_ONLY additionally stops honoring the shared-PSK "gpio" channel (and implies PKI).
+#ifndef USERPREFS_REMOTE_HARDWARE_PKI
+#define USERPREFS_REMOTE_HARDWARE_PKI false
+#endif
+#ifndef USERPREFS_REMOTE_HARDWARE_PKI_ONLY
+#define USERPREFS_REMOTE_HARDWARE_PKI_ONLY false
+#endif
+#if !(MESHTASTIC_EXCLUDE_PKI)
+static constexpr bool ALLOW_PKI = USERPREFS_REMOTE_HARDWARE_PKI || USERPREFS_REMOTE_HARDWARE_PKI_ONLY;
+#else
+static constexpr bool ALLOW_PKI = false;
+#endif
+static constexpr bool ALLOW_GPIO_CHANNEL = !USERPREFS_REMOTE_HARDWARE_PKI_ONLY;
 
 // Tests for access to read from or write to a specified GPIO pin
 static bool pinAccessAllowed(uint64_t mask, uint8_t pin)
@@ -72,8 +88,7 @@ RemoteHardwareModule::RemoteHardwareModule()
     : ProtobufModule("remotehardware", meshtastic_PortNum_REMOTE_HARDWARE_APP, &meshtastic_HardwareMessage_msg),
       concurrency::OSThread("RemoteHardware")
 {
-    // restrict to the gpio channel for rx
-    boundChannel = Channels::gpioChannel;
+    // No boundChannel: a PKI DM decodes as channel 0, so isAuthorizedRequest() checks the gpio channel itself
 
     // Pull available pin allowlist from config and build a bitmask out of it for fast comparisons later
     for (uint8_t i = 0; i < 4; i++) {
@@ -86,11 +101,36 @@ RemoteHardwareModule::RemoteHardwareModule()
 #endif
 }
 
+bool RemoteHardwareModule::isAuthorizedRequest(const meshtastic_MeshPacket &mp, bool allowPki, bool allowGpioChannel)
+{
+    // A local API client, trusted as the old boundChannel check trusted it
+    if (mp.from == 0)
+        return true;
+
+    // Remote pki_encrypted is set by Router::perhapsDecode() only after an AEAD decrypt with the sender's key, and
+    // MQTT/UDP ingress clear it, so public_key is the key the sender proved it holds.
+    if (mp.pki_encrypted)
+        return allowPki && AdminKeys::isAuthorized(mp.public_key.bytes);
+
+    return allowGpioChannel && strcasecmp(channels.getByIndex(mp.channel).settings.name, Channels::gpioChannel) == 0;
+}
+
 bool RemoteHardwareModule::handleReceivedProtobuf(const meshtastic_MeshPacket &req, meshtastic_HardwareMessage *pptr)
 {
+    // Replies and change reports from other nodes need no authorization - we never act on them
+    if (pptr->type == meshtastic_HardwareMessage_Type_READ_GPIOS_REPLY ||
+        pptr->type == meshtastic_HardwareMessage_Type_GPIOS_CHANGED)
+        return false;
+
     if (moduleConfig.remote_hardware.enabled) {
+        if (!isAuthorizedRequest(req, ALLOW_PKI, ALLOW_GPIO_CHANNEL)) {
+            LOG_INFO("RemoteHardware: refuse type=%d from 0x%08x (pki=%d)", pptr->type, req.from, req.pki_encrypted);
+            myReply = allocErrorResponse(meshtastic_Routing_Error_NOT_AUTHORIZED, &req);
+            return false;
+        }
+
         auto p = *pptr;
-        LOG_INFO("Received RemoteHardware type=%d", p.type);
+        LOG_INFO("Received RemoteHardware type=%d from 0x%08x (pki=%d)", p.type, req.from, req.pki_encrypted);
 
         switch (p.type) {
         case meshtastic_HardwareMessage_Type_WRITE_GPIOS: {
@@ -120,6 +160,8 @@ bool RemoteHardwareModule::handleReceivedProtobuf(const meshtastic_MeshPacket &r
             meshtastic_MeshPacket *p2 = allocDataProtobuf(r);
             if (p2) {
                 setReplyTo(p2, req);
+                // Fail rather than fall back to channel encryption if the sender's key is gone
+                p2->pki_encrypted = req.pki_encrypted;
                 myReply = p2;
             }
             break;
@@ -127,6 +169,9 @@ bool RemoteHardwareModule::handleReceivedProtobuf(const meshtastic_MeshPacket &r
 
         case meshtastic_HardwareMessage_Type_WATCH_GPIOS: {
             watchGpios = p.gpio_mask;
+            watchChannel = req.channel;
+            watchViaPki = req.pki_encrypted;
+            watchSubscriber = watchViaPki ? req.from : 0;
             lastWatchMsec = 0; // Force a new publish soon
             previousWatch =
                 ~watchGpios;   // generate a 'previous' value which is guaranteed to not match (to force an initial publish)
@@ -135,10 +180,6 @@ bool RemoteHardwareModule::handleReceivedProtobuf(const meshtastic_MeshPacket &r
             LOG_INFO("Now watching GPIOs 0x%llx", watchGpios);
             break;
         }
-
-        case meshtastic_HardwareMessage_Type_READ_GPIOS_REPLY:
-        case meshtastic_HardwareMessage_Type_GPIOS_CHANGED:
-            break; // Ignore - we might see our own replies
 
         default:
             LOG_ERROR("Hardware operation %d not yet implemented! FIXME", p.type);
@@ -159,15 +200,24 @@ int32_t RemoteHardwareModule::runOnce()
 
             if (curVal != previousWatch) {
                 previousWatch = curVal;
-                LOG_INFO("Broadcast GPIOS 0x%llx changed", curVal);
 
-                // Something changed!  Tell the world with a broadcast message
+                // Something changed! A PKI watcher gets a DM; otherwise broadcast on the channel the watch came in on
                 meshtastic_HardwareMessage r = meshtastic_HardwareMessage_init_default;
                 r.type = meshtastic_HardwareMessage_Type_GPIOS_CHANGED;
                 r.gpio_value = curVal;
+                r.gpio_mask = watchGpios;
                 meshtastic_MeshPacket *p = allocDataProtobuf(r);
-                if (p)
+                if (p) {
+                    if (watchViaPki) {
+                        LOG_INFO("GPIOS 0x%llx changed, DM to 0x%08x", curVal, watchSubscriber);
+                        p->to = watchSubscriber;
+                        p->pki_encrypted = true;
+                    } else {
+                        LOG_INFO("Broadcast GPIOS 0x%llx changed on channel %u", curVal, watchChannel);
+                        p->channel = watchChannel;
+                    }
                     service->sendToMesh(p);
+                }
             }
         }
     } else {

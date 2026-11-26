@@ -20,6 +20,11 @@ class RemoteHardwareModule : public ProtobufModule<meshtastic_HardwareMessage>, 
     /// A bitmask of GPIOs that are exposed to the mesh if undefined access is not enabled
     uint64_t availablePins = 0;
 
+    /// Where GPIOS_CHANGED goes: the channel the WATCH_GPIOS arrived on, or a PKI DM to the node that sent it
+    uint8_t watchChannel = 0;
+    NodeNum watchSubscriber = 0;
+    bool watchViaPki = false;
+
 #ifdef MESHTASTIC_REMOTE_HARDWARE_PERSIST_GPIO
     /// GPIOs we've been told to WRITE at least once and their last commanded value, persisted across reboots
     uint64_t persistedMask = 0;
@@ -40,6 +45,12 @@ class RemoteHardwareModule : public ProtobufModule<meshtastic_HardwareMessage>, 
      * name is for debugging output
      */
     RemoteHardwareModule();
+
+    /**
+     * Who may drive our GPIOs: a local API client, the "gpio" channel unless allowGpioChannel is false,
+     * and, if allowPki, a PKI DM whose sender key is in AdminKeys. Public for the native tests.
+     */
+    static bool isAuthorizedRequest(const meshtastic_MeshPacket &mp, bool allowPki, bool allowGpioChannel);
 
   protected:
     /** Called to handle a particular incoming message
