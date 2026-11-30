@@ -573,8 +573,32 @@ static void test_tz_offset_uses_local_dst_boundaries(void)
     if (hadTz)
         setenv("TZ", savedTz.c_str(), 1);
     else
+#ifdef _WIN32
+        _putenv("TZ="); // portduino provides setenv() on Windows, but no unsetenv()
+#else
         unsetenv("TZ");
+#endif
     tzset();
+}
+
+// ntpOwnsClockPolicy() (src/gps/RTC.h) decides, for USERPREFS_IGNORE_MESH_TIME_WITH_NTP, when a node with its own
+// NTP client takes no time from other nodes. The quality ladder already keeps mesh time out once NTP has set the
+// clock, so the policy matters in the gap before the first NTP answer and for a remote set_time_only, which is
+// NTP quality. Regression guarded: mesh time let in while the first sync is still pending (the boot window where a
+// node with a wrong clock set ours), or kept out forever on a node whose uplink never answers.
+static void test_ntp_owns_clock_policy(void)
+{
+    // Fresh sync owns the clock, whether or not the grace period has run out
+    TEST_ASSERT_TRUE(ntpOwnsClockPolicy(true, true, true, false));
+    // First sync pending within the grace period: keep mesh time out
+    TEST_ASSERT_TRUE(ntpOwnsClockPolicy(true, false, false, true));
+    // Tried and failed, nothing fresh: the uplink has no NTP, so mesh time is welcome again
+    TEST_ASSERT_FALSE(ntpOwnsClockPolicy(true, false, true, true));
+    // Never answered and the grace period is over: do not block the mesh forever
+    TEST_ASSERT_FALSE(ntpOwnsClockPolicy(true, false, false, false));
+    // No Wi-Fi/Ethernet configured: no NTP client, nothing changes
+    TEST_ASSERT_FALSE(ntpOwnsClockPolicy(false, true, true, true));
+    TEST_ASSERT_FALSE(ntpOwnsClockPolicy(false, false, false, true));
 }
 
 void setup()
@@ -614,6 +638,9 @@ void setup()
 
     printf("\n=== TZ offset / DST ===\n");
     RUN_TEST(test_tz_offset_uses_local_dst_boundaries);
+
+    printf("\n=== NTP owns the clock (USERPREFS_IGNORE_MESH_TIME_WITH_NTP) ===\n");
+    RUN_TEST(test_ntp_owns_clock_policy);
 
     exit(UNITY_END());
 }

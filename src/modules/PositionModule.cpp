@@ -154,6 +154,11 @@ void PositionModule::trySetRtc(meshtastic_Position p, bool isLocal, bool forceUp
         LOG_DEBUG("Ignore time from mesh: GPS/RTC/Phone/NTP time source in past day");
         return;
     }
+    // Also before the first NTP answer, which the quality check above cannot cover yet
+    if (!isLocal && ntpServerOwnsClock()) {
+        LOG_DEBUG("Ignore time from mesh: own NTP server owns the clock");
+        return;
+    }
     if (!isLocal && !meshTimeSourceTrusted(p.location_source, USERPREFS_MESH_TIME_RELAXED)) {
         LOG_DEBUG("Ignore time from mesh: unknown or manual source");
         return;
