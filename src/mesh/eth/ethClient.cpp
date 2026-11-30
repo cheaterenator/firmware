@@ -212,11 +212,13 @@ static int32_t reconnectETH()
             tv.tv_sec = timeClient.getEpochTime();
             tv.tv_usec = 0;
 
+            noteNtpServerResult(true);
             perhapsSetRTC(RTCQualityNTP, &tv);
 
             ntp_renew = Time::timerEndsAtMillis(43200 * 1000); // success, refresh every 12 hours
         } else {
             LOG_ERROR("NTP Update failed");
+            noteNtpServerResult(false);
             ntp_renew = Time::timerEndsAtMillis(300 * 1000); // failure, retry every 5 minutes
         }
         timeClient.end(); // W5100S: release UDP socket for other services

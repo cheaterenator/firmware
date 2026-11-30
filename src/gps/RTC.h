@@ -47,6 +47,20 @@ RTCQuality getRTCQuality();
 
 extern uint32_t lastSetFromPhoneNtpOrGps;
 
+/// Fork: record an attempt of our own NTP client (WiFi/Ethernet). Phone and admin time are NTP quality too,
+/// so lastSetFromPhoneNtpOrGps cannot tell them apart from a real NTP server.
+void noteNtpServerResult(bool ok);
+
+/// Fork policy for USERPREFS_IGNORE_MESH_TIME_WITH_NTP: our NTP client owns the clock when it is configured and
+/// either synced within a day, or has not been tried yet this boot while still inside the first-sync grace period.
+constexpr bool ntpOwnsClockPolicy(bool ntpConfigured, bool syncedWithinDay, bool attemptedThisBoot, bool withinFirstSyncGrace)
+{
+    return ntpConfigured && (syncedWithinDay || (!attemptedThisBoot && withinFirstSyncGrace));
+}
+
+/// ntpOwnsClockPolicy() on the live state. Always false unless USERPREFS_IGNORE_MESH_TIME_WITH_NTP is set.
+bool ntpServerOwnsClock();
+
 /// If we haven't yet set our RTC this boot, set it from a GPS derived time
 RTCSetResult perhapsSetRTC(RTCQuality q, const struct timeval *tv, bool forceUpdate = false);
 RTCSetResult perhapsSetRTC(RTCQuality q, const struct tm &t);

@@ -24,6 +24,37 @@ uint32_t lastSetFromPhoneNtpOrGps = 0;
 static uint32_t lastTimeValidationWarning = 0;
 static const uint32_t TIME_VALIDATION_WARNING_INTERVAL_MS = 15000; // 15 seconds
 
+// Fork: while our own NTP client is reachable, take no time from other nodes (see ntpServerOwnsClock()).
+#ifndef USERPREFS_IGNORE_MESH_TIME_WITH_NTP
+#define USERPREFS_IGNORE_MESH_TIME_WITH_NTP false
+#endif
+static uint32_t lastNtpServerSyncMs = 0; // 0 = no successful sync this boot
+static bool ntpAttemptedThisBoot = false;
+// Before the first NTP answer, how long to keep mesh time out: long enough for Wi-Fi to associate,
+// short enough that a node whose uplink never comes up still takes the mesh time.
+static const uint64_t NTP_FIRST_SYNC_GRACE_MS = 10 * 60 * 1000ULL;
+
+void noteNtpServerResult(bool ok)
+{
+    ntpAttemptedThisBoot = true;
+    if (ok)
+        lastNtpServerSyncMs = Time::stampMillis();
+}
+
+bool ntpServerOwnsClock()
+{
+#if defined(DISABLE_NTP) || defined(ARCH_PORTDUINO)
+    return false; // no NTP client of our own: portduino takes the host clock
+#else
+    if (!USERPREFS_IGNORE_MESH_TIME_WITH_NTP)
+        return false;
+    const bool configured = (HAS_WIFI && config.network.wifi_enabled && config.network.wifi_ssid[0]) ||
+                            (HAS_ETHERNET && config.network.eth_enabled);
+    const bool fresh = lastNtpServerSyncMs != 0 && Throttle::isWithinTimespanMs(lastNtpServerSyncMs, SEC_PER_DAY * 1000UL);
+    return ntpOwnsClockPolicy(configured, fresh, ntpAttemptedThisBoot, Time::getMillisMonotonic() < NTP_FIRST_SYNC_GRACE_MS);
+#endif
+}
+
 static void onTimeSourceQualityChanged(RTCQuality oldQuality, RTCQuality newQuality)
 {
     if (oldQuality == RTCQualityNone && newQuality > RTCQualityNone && nodeInfoModule) {
