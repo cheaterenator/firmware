@@ -627,6 +627,11 @@ bool AdminModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshta
     }
     case meshtastic_AdminMessage_set_time_only_tag: {
         LOG_INFO("Client got set_time_only");
+        // A remote admin's clock is mesh time too; it is NTP quality, so the quality check would let it in
+        if (fromOthers && ntpServerOwnsClock()) {
+            LOG_INFO("Ignore remote set_time_only: own NTP server owns the clock");
+            break;
+        }
         struct timeval tv;
         tv.tv_sec = r->set_time_only;
         tv.tv_usec = 0;

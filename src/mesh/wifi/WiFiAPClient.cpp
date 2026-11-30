@@ -318,10 +318,12 @@ static int32_t reconnectWiFi()
             tv.tv_sec = timeClient.getEpochTime();
             tv.tv_usec = 0;
 
+            noteNtpServerResult(true);
             perhapsSetRTC(RTCQualityNTP, &tv);
             lastrun_ntp = Time::skipZero(Time::getMillis());
         } else {
             LOG_DEBUG("NTP Update failed");
+            noteNtpServerResult(false);
         }
     }
 #endif
