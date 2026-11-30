@@ -10,3 +10,4 @@
 *AirActivityHistory.air_activity_history max_count:10
 *NodeStats.firmware_version max_size:18
 *RoutingErrorsHistory.routing_errors max_count:40
+*FavoriteIgnoredList.nodes max_count:20

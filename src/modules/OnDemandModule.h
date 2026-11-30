@@ -57,6 +57,8 @@ class OnDemandModule : public ProtobufModule<meshtastic_OnDemand>, private concu
     meshtastic_OnDemand prepareNodeStats();
     void sendSegmentedNodeList(const meshtastic_MeshPacket &mp);
     int fillNodeListSegment(meshtastic_OnDemand &onDemand, int idx, uint32_t now);
+    void sendSegmentedFavoriteIgnoredList(const meshtastic_MeshPacket &mp);
+    int fillFavoriteIgnoredSegment(meshtastic_OnDemand &onDemand, int idx);
     uint32_t sinceLastSeen(const meshtastic_NodeInfoLite *n, uint32_t now);
     meshtastic_OnDemand preparePingResponse(const meshtastic_MeshPacket &mp);
     meshtastic_OnDemand preparePingResponseAck(const meshtastic_MeshPacket &mp);

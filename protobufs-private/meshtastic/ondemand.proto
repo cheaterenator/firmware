@@ -213,6 +213,18 @@ message PresenceConfig {
     bool enabled = 1;
 }
 
+// A node this node has marked as favorite and/or ignored (see OnDemandType.REQUEST_FAVORITE_IGNORED_NODES
+// below). At least one of the two is set.
+message FavoriteIgnoredEntry {
+    fixed32 node_id = 1;
+    bool favorite = 2;
+    bool ignored = 3;
+}
+
+message FavoriteIgnoredList {
+    repeated FavoriteIgnoredEntry nodes = 1;
+}
+
 enum OnDemandType {
     UNKNOWN_TYPE = 0;
     REQUEST_PACKET_RX_HISTORY = 1;
@@ -272,6 +284,14 @@ enum OnDemandType {
     REQUEST_PRESENCE_CONFIG = 37;
     RESPONSE_PRESENCE_CONFIG = 38;
     REQUEST_SET_PRESENCE_CONFIG = 39;
+    // Get the nodes this node has marked as favorite or ignored, both lists in one answer (see
+    // FavoriteIgnoredEntry above). Answered on the same terms as REQUEST_SET_LOCAL_STATS_BROADCAST_CONFIG
+    // is honored: only for the locally-attached phone or a node whose public key is one of this node's
+    // admin keys, anyone else gets that Routing error and no list. Split over several packets like
+    // RESPONSE_NODES_ONLINE (packet_index 1..packet_total), but with no such node it still answers, with
+    // one packet holding an empty list. A node that predates these answers with response_type UNKNOWN_TYPE.
+    REQUEST_FAVORITE_IGNORED_NODES = 40;
+    RESPONSE_FAVORITE_IGNORED_NODES = 41;
 }
 
 message OnDemandRequest {
@@ -308,6 +328,7 @@ message OnDemandResponse {
         LanStats lan_stats = 15;
         Presence presence = 16;
         PresenceConfig presence_config = 17;
+        FavoriteIgnoredList favorite_ignored_list = 18;
     }
 }
 

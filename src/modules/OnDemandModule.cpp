@@ -123,6 +123,19 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
     case meshtastic_OnDemandType_REQUEST_NODES_ONLINE:
         sendSegmentedNodeList(mp);
         break;
+    case meshtastic_OnDemandType_REQUEST_FAVORITE_IGNORED_NODES:
+        // Who the owner favors or blocks is theirs to see: same gate as REQUEST_SET_LOCAL_STATS_BROADCAST_CONFIG.
+        if (!mayChangeLocalStatsBroadcastConfig(mp)) {
+            LOG_WARN("OnDemand: ignoring REQUEST_FAVORITE_IGNORED_NODES from=0x%08x pki=%d: not an admin key", mp.from,
+                     mp.pki_encrypted);
+            if (routingModule)
+                routingModule->sendAckNak(mp.pki_encrypted ? meshtastic_Routing_Error_ADMIN_PUBLIC_KEY_UNAUTHORIZED
+                                                           : meshtastic_Routing_Error_NOT_AUTHORIZED,
+                                          getFrom(&mp), mp.id, mp.channel, routingModule->getHopLimitForResponse(mp));
+            break;
+        }
+        sendSegmentedFavoriteIgnoredList(mp);
+        break;
     case meshtastic_OnDemandType_REQUEST_PING:
         sendPacketToRequester(preparePingResponse(mp), mp, false);
         break;
@@ -344,6 +357,84 @@ void OnDemandModule::sendSegmentedNodeList(const meshtastic_MeshPacket &mp)
         onDemand.packet_index = onDemand.packet_total = UINT8_MAX;
         idx = fillNodeListSegment(onDemand, idx, now);
         if (onDemand.variant.response.response_data.node_list.node_list_count == 0)
+            break;
+        onDemand.packet_index = packetIndex;
+        onDemand.packet_total = totalPackets;
+        sendPacketToRequester(onDemand, mp);
+    }
+}
+
+// Same as fillNodeListSegment(), for the nodes marked favorite and/or ignored in nodeDB, whatever their
+// last_heard (an ignored node is usually never heard again).
+int OnDemandModule::fillFavoriteIgnoredSegment(meshtastic_OnDemand &onDemand, int idx)
+{
+    const int totalNodes = nodeDB->getNumMeshNodes();
+    const NodeNum ourNodeNum = nodeDB->getNodeNum();
+    auto &list = onDemand.variant.response.response_data.favorite_ignored_list;
+    const pb_size_t capacity = sizeof(list.nodes) / sizeof(list.nodes[0]);
+    list.nodes_count = 0;
+
+    while (idx < totalNodes && list.nodes_count < capacity) {
+        const meshtastic_NodeInfoLite *node = nodeDB->getMeshNodeByIndex(idx);
+        const bool favorite = nodeInfoLiteIsFavorite(node);
+        const bool ignored = nodeInfoLiteIsIgnored(node);
+        if (!node || node->num == ourNodeNum || (!favorite && !ignored)) {
+            idx++;
+            continue;
+        }
+
+        meshtastic_FavoriteIgnoredEntry &entry = list.nodes[list.nodes_count];
+        entry.node_id = node->num;
+        entry.favorite = favorite;
+        entry.ignored = ignored;
+        list.nodes_count++;
+
+        if (!fitsInPacket(onDemand, MAX_PACKET_SIZE)) {
+            list.nodes_count--;
+            break;
+        }
+        idx++;
+    }
+    return idx;
+}
+
+// Same two passes as sendSegmentedNodeList(), except that with no favorite/ignored node at all one packet
+// with an empty list still goes out: an app asking a remote node can then tell "none" from a lost answer.
+void OnDemandModule::sendSegmentedFavoriteIgnoredList(const meshtastic_MeshPacket &mp)
+{
+    const int totalNodes = nodeDB->getNumMeshNodes();
+
+    meshtastic_OnDemand onDemand = meshtastic_OnDemand_init_zero;
+    onDemand.which_variant = meshtastic_OnDemand_response_tag;
+    onDemand.variant.response.response_type = meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES;
+    onDemand.variant.response.which_response_data = meshtastic_OnDemandResponse_favorite_ignored_list_tag;
+    onDemand.has_packet_index = true;
+    onDemand.has_packet_total = true;
+    auto &list = onDemand.variant.response.response_data.favorite_ignored_list;
+
+    uint32_t totalPackets = 0;
+    for (int idx = 0; idx < totalNodes && totalPackets < UINT8_MAX;) {
+        onDemand.packet_index = onDemand.packet_total = UINT8_MAX;
+        idx = fillFavoriteIgnoredSegment(onDemand, idx);
+        if (list.nodes_count == 0)
+            break; // no favorite/ignored node left
+        totalPackets++;
+    }
+
+    LOG_INFO("OnDemand: FavoriteIgnoredList request - totalNodes=%d (from nodeDB), totalPackets=%u segments needed", totalNodes,
+             totalPackets);
+    if (totalPackets == 0) {
+        list.nodes_count = 0;
+        onDemand.packet_index = onDemand.packet_total = 1;
+        sendPacketToRequester(onDemand, mp);
+        return;
+    }
+
+    int idx = 0;
+    for (uint32_t packetIndex = 1; packetIndex <= totalPackets; packetIndex++) {
+        onDemand.packet_index = onDemand.packet_total = UINT8_MAX;
+        idx = fillFavoriteIgnoredSegment(onDemand, idx);
+        if (list.nodes_count == 0)
             break;
         onDemand.packet_index = packetIndex;
         onDemand.packet_total = totalPackets;

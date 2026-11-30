@@ -69,6 +69,12 @@ PB_BIND(meshtastic_Presence, meshtastic_Presence, AUTO)
 PB_BIND(meshtastic_PresenceConfig, meshtastic_PresenceConfig, AUTO)
 
 
+PB_BIND(meshtastic_FavoriteIgnoredEntry, meshtastic_FavoriteIgnoredEntry, AUTO)
+
+
+PB_BIND(meshtastic_FavoriteIgnoredList, meshtastic_FavoriteIgnoredList, AUTO)
+
+
 PB_BIND(meshtastic_OnDemandRequest, meshtastic_OnDemandRequest, AUTO)
 
 

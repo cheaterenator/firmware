@@ -68,7 +68,15 @@ typedef enum _meshtastic_OnDemandType {
  SET is honored on the same terms as REQUEST_SET_LOCAL_STATS_BROADCAST_CONFIG. */
     meshtastic_OnDemandType_REQUEST_PRESENCE_CONFIG = 37,
     meshtastic_OnDemandType_RESPONSE_PRESENCE_CONFIG = 38,
-    meshtastic_OnDemandType_REQUEST_SET_PRESENCE_CONFIG = 39
+    meshtastic_OnDemandType_REQUEST_SET_PRESENCE_CONFIG = 39,
+    /* Get the nodes this node has marked as favorite or ignored, both lists in one answer (see
+ FavoriteIgnoredEntry above). Answered on the same terms as REQUEST_SET_LOCAL_STATS_BROADCAST_CONFIG
+ is honored: only for the locally-attached phone or a node whose public key is one of this node's
+ admin keys, anyone else gets that Routing error and no list. Split over several packets like
+ RESPONSE_NODES_ONLINE (packet_index 1..packet_total), but with no such node it still answers, with
+ one packet holding an empty list. A node that predates these answers with response_type UNKNOWN_TYPE. */
+    meshtastic_OnDemandType_REQUEST_FAVORITE_IGNORED_NODES = 40,
+    meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES = 41
 } meshtastic_OnDemandType;
 
 typedef enum _meshtastic_LanStats_Link {
@@ -329,6 +337,19 @@ typedef struct _meshtastic_PresenceConfig {
     bool enabled;
 } meshtastic_PresenceConfig;
 
+/* A node this node has marked as favorite and/or ignored (see OnDemandType.REQUEST_FAVORITE_IGNORED_NODES
+ below). At least one of the two is set. */
+typedef struct _meshtastic_FavoriteIgnoredEntry {
+    uint32_t node_id;
+    bool favorite;
+    bool ignored;
+} meshtastic_FavoriteIgnoredEntry;
+
+typedef struct _meshtastic_FavoriteIgnoredList {
+    pb_size_t nodes_count;
+    meshtastic_FavoriteIgnoredEntry nodes[20];
+} meshtastic_FavoriteIgnoredList;
+
 typedef struct _meshtastic_OnDemandRequest {
     meshtastic_OnDemandType request_type;
     /* Only present (and only consulted) when request_type == REQUEST_SET_NODE_STATS_BROADCAST_CONFIG. */
@@ -367,6 +388,7 @@ typedef struct _meshtastic_OnDemandResponse {
         meshtastic_LanStats lan_stats;
         meshtastic_Presence presence;
         meshtastic_PresenceConfig presence_config;
+        meshtastic_FavoriteIgnoredList favorite_ignored_list;
     } response_data;
 } meshtastic_OnDemandResponse;
 
@@ -389,8 +411,8 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _meshtastic_OnDemandType_MIN meshtastic_OnDemandType_UNKNOWN_TYPE
-#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_REQUEST_SET_PRESENCE_CONFIG
-#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_REQUEST_SET_PRESENCE_CONFIG+1))
+#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES
+#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES+1))
 
 #define _meshtastic_LanStats_Link_MIN meshtastic_LanStats_Link_NONE
 #define _meshtastic_LanStats_Link_MAX meshtastic_LanStats_Link_ETHERNET
@@ -423,6 +445,8 @@ extern "C" {
 #define meshtastic_Presence_state_ENUMTYPE meshtastic_Presence_State
 
 
+
+
 #define meshtastic_OnDemandRequest_request_type_ENUMTYPE meshtastic_OnDemandType
 
 
@@ -452,6 +476,8 @@ extern "C" {
 #define meshtastic_LanStats_init_default         {false, 0, _meshtastic_LanStats_Link_MIN, 0, 0, 0}
 #define meshtastic_Presence_init_default         {_meshtastic_Presence_State_MIN, false, 0}
 #define meshtastic_PresenceConfig_init_default   {0}
+#define meshtastic_FavoriteIgnoredEntry_init_default {0, 0, 0}
+#define meshtastic_FavoriteIgnoredList_init_default {0, {meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default}}
 #define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_default, false, meshtastic_LocalStatsBroadcastConfig_init_default, false, meshtastic_PresenceConfig_init_default}
 #define meshtastic_SnifferState_init_default     {0}
 #define meshtastic_OnDemandResponse_init_default {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_default}}
@@ -477,6 +503,8 @@ extern "C" {
 #define meshtastic_LanStats_init_zero            {false, 0, _meshtastic_LanStats_Link_MIN, 0, 0, 0}
 #define meshtastic_Presence_init_zero            {_meshtastic_Presence_State_MIN, false, 0}
 #define meshtastic_PresenceConfig_init_zero      {0}
+#define meshtastic_FavoriteIgnoredEntry_init_zero {0, 0, 0}
+#define meshtastic_FavoriteIgnoredList_init_zero {0, {meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero}}
 #define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_zero, false, meshtastic_LocalStatsBroadcastConfig_init_zero, false, meshtastic_PresenceConfig_init_zero}
 #define meshtastic_SnifferState_init_zero        {0}
 #define meshtastic_OnDemandResponse_init_zero    {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_zero}}
@@ -573,6 +601,10 @@ extern "C" {
 #define meshtastic_Presence_state_tag            1
 #define meshtastic_Presence_secs_since_change_tag 2
 #define meshtastic_PresenceConfig_enabled_tag    1
+#define meshtastic_FavoriteIgnoredEntry_node_id_tag 1
+#define meshtastic_FavoriteIgnoredEntry_favorite_tag 2
+#define meshtastic_FavoriteIgnoredEntry_ignored_tag 3
+#define meshtastic_FavoriteIgnoredList_nodes_tag 1
 #define meshtastic_OnDemandRequest_request_type_tag 1
 #define meshtastic_OnDemandRequest_node_stats_broadcast_config_tag 2
 #define meshtastic_OnDemandRequest_local_stats_broadcast_config_tag 3
@@ -595,6 +627,7 @@ extern "C" {
 #define meshtastic_OnDemandResponse_lan_stats_tag 15
 #define meshtastic_OnDemandResponse_presence_tag 16
 #define meshtastic_OnDemandResponse_presence_config_tag 17
+#define meshtastic_OnDemandResponse_favorite_ignored_list_tag 18
 #define meshtastic_OnDemand_packet_index_tag     1
 #define meshtastic_OnDemand_packet_total_tag     2
 #define meshtastic_OnDemand_request_tag          3
@@ -780,6 +813,19 @@ X(a, STATIC,   SINGULAR, BOOL,     enabled,           1)
 #define meshtastic_PresenceConfig_CALLBACK NULL
 #define meshtastic_PresenceConfig_DEFAULT NULL
 
+#define meshtastic_FavoriteIgnoredEntry_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, FIXED32,  node_id,           1) \
+X(a, STATIC,   SINGULAR, BOOL,     favorite,          2) \
+X(a, STATIC,   SINGULAR, BOOL,     ignored,           3)
+#define meshtastic_FavoriteIgnoredEntry_CALLBACK NULL
+#define meshtastic_FavoriteIgnoredEntry_DEFAULT NULL
+
+#define meshtastic_FavoriteIgnoredList_FIELDLIST(X, a) \
+X(a, STATIC,   REPEATED, MESSAGE,  nodes,             1)
+#define meshtastic_FavoriteIgnoredList_CALLBACK NULL
+#define meshtastic_FavoriteIgnoredList_DEFAULT NULL
+#define meshtastic_FavoriteIgnoredList_nodes_MSGTYPE meshtastic_FavoriteIgnoredEntry
+
 #define meshtastic_OnDemandRequest_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UENUM,    request_type,      1) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  node_stats_broadcast_config,   2) \
@@ -813,7 +859,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,node_stats_broadcast_config,re
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,local_stats_broadcast_config,response_data.local_stats_broadcast_config),  14) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,lan_stats,response_data.lan_stats),  15) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence,response_data.presence),  16) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence_config,response_data.presence_config),  17)
+X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence_config,response_data.presence_config),  17) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,favorite_ignored_list,response_data.favorite_ignored_list),  18)
 #define meshtastic_OnDemandResponse_CALLBACK NULL
 #define meshtastic_OnDemandResponse_DEFAULT NULL
 #define meshtastic_OnDemandResponse_response_data_rx_packet_history_MSGTYPE meshtastic_RxPacketHistory
@@ -832,6 +879,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence_config,response_data.
 #define meshtastic_OnDemandResponse_response_data_lan_stats_MSGTYPE meshtastic_LanStats
 #define meshtastic_OnDemandResponse_response_data_presence_MSGTYPE meshtastic_Presence
 #define meshtastic_OnDemandResponse_response_data_presence_config_MSGTYPE meshtastic_PresenceConfig
+#define meshtastic_OnDemandResponse_response_data_favorite_ignored_list_MSGTYPE meshtastic_FavoriteIgnoredList
 
 #define meshtastic_OnDemand_FIELDLIST(X, a) \
 X(a, STATIC,   OPTIONAL, UINT32,   packet_index,      1) \
@@ -864,6 +912,8 @@ extern const pb_msgdesc_t meshtastic_LocalStatsBroadcastConfig_msg;
 extern const pb_msgdesc_t meshtastic_LanStats_msg;
 extern const pb_msgdesc_t meshtastic_Presence_msg;
 extern const pb_msgdesc_t meshtastic_PresenceConfig_msg;
+extern const pb_msgdesc_t meshtastic_FavoriteIgnoredEntry_msg;
+extern const pb_msgdesc_t meshtastic_FavoriteIgnoredList_msg;
 extern const pb_msgdesc_t meshtastic_OnDemandRequest_msg;
 extern const pb_msgdesc_t meshtastic_SnifferState_msg;
 extern const pb_msgdesc_t meshtastic_OnDemandResponse_msg;
@@ -891,6 +941,8 @@ extern const pb_msgdesc_t meshtastic_OnDemand_msg;
 #define meshtastic_LanStats_fields &meshtastic_LanStats_msg
 #define meshtastic_Presence_fields &meshtastic_Presence_msg
 #define meshtastic_PresenceConfig_fields &meshtastic_PresenceConfig_msg
+#define meshtastic_FavoriteIgnoredEntry_fields &meshtastic_FavoriteIgnoredEntry_msg
+#define meshtastic_FavoriteIgnoredList_fields &meshtastic_FavoriteIgnoredList_msg
 #define meshtastic_OnDemandRequest_fields &meshtastic_OnDemandRequest_msg
 #define meshtastic_SnifferState_fields &meshtastic_SnifferState_msg
 #define meshtastic_OnDemandResponse_fields &meshtastic_OnDemandResponse_msg
@@ -902,6 +954,8 @@ extern const pb_msgdesc_t meshtastic_OnDemand_msg;
 #define meshtastic_AirActivityHistory_size       200
 #define meshtastic_ExchangeEntry_size            18
 #define meshtastic_ExchangeList_size             240
+#define meshtastic_FavoriteIgnoredEntry_size     9
+#define meshtastic_FavoriteIgnoredList_size      220
 #define meshtastic_FwPlusVersion_size            6
 #define meshtastic_LanStats_size                 13
 #define meshtastic_LocalStatsBroadcastConfig_size 16
