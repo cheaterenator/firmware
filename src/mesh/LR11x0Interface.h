@@ -33,6 +33,9 @@ template <class T> class LR11x0Interface : public RadioLibInterface
 
     bool isIRQPending() override { return lora.getIrqFlags() != 0; }
 
+    /// RadioLib's LR11x0 setBandwidth() takes 203.125, 406.25 and 812.5 kHz above 1 GHz, no 1625
+    float maxWideLoraBandwidthKHz() override { return 812.5f; }
+
 #ifdef LR11X0_AGC_RESET
     bool resetAGC() override;
 #endif

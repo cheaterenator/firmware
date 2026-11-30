@@ -1410,6 +1410,39 @@ bool RadioInterface::checkOrClampConfigLora(meshtastic_Config_LoRaConfig &loraCo
         }
     }
 
+    // Check the radio can run the bandwidth: the 2.4 GHz Turbo presets need 1625 kHz, which only SX128x has. Left
+    // through, begin() rejects it and an LR1121 boot-looped on the spreading factor that rejection left unset.
+    // No instance (boot before the radio, or a transparent radio) leaves it to the chip.
+    if (newRegion->wideLora && RadioLibInterface::instance &&
+        check_bw > RadioLibInterface::instance->maxWideLoraBandwidthKHz() + 0.01f) {
+        const float maxBwKHz = RadioLibInterface::instance->maxWideLoraBandwidthKHz();
+        const meshtastic_Config_LoRaConfig_ModemPreset defaultPreset = newRegion->getDefaultPreset();
+        if (loraConfig.use_preset) {
+            const char *defaultName = DisplayFormatters::getModemPresetDisplayName(defaultPreset, false, true);
+            if (clamp) {
+                snprintf(err_string, sizeof(err_string), "Preset %s needs %.0fkHz, radio max is %.1fkHz, using %s", presetName,
+                         check_bw, maxBwKHz, defaultName);
+            } else {
+                snprintf(err_string, sizeof(err_string), "Preset %s needs %.0fkHz, radio max is %.1fkHz", presetName, check_bw,
+                         maxBwKHz);
+            }
+        } else {
+            snprintf(err_string, sizeof(err_string), "Bandwidth %.0fkHz exceeds radio max %.1fkHz", check_bw, maxBwKHz);
+        }
+        LOG_ERROR("%s", err_string);
+        RECORD_CRITICALERROR(meshtastic_CriticalErrorCode_INVALID_RADIO_SETTING);
+        sendErrorNotification(err_string, loraConfig.use_preset
+                                              ? meshtastic_ClientNotification_NotificationType_LORA_PRESET_INVALID_FOR_REGION
+                                              : meshtastic_ClientNotification_NotificationType_LORA_BANDWIDTH_EXCEEDS_REGION);
+
+        if (!clamp)
+            return false;
+        if (loraConfig.use_preset)
+            loraConfig.modem_preset = defaultPreset;
+        else
+            loraConfig.bandwidth = bwKHzToCode(modemPresetToBwKHz(defaultPreset, newRegion->wideLora));
+    }
+
     const char *channelName = channels.getName(channels.getPrimaryIndex());
     const char *presetNameDisplay =
         DisplayFormatters::getModemPresetDisplayName(loraConfig.modem_preset, false, loraConfig.use_preset);

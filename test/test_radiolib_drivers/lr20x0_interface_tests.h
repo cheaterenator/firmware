@@ -11,6 +11,12 @@
 // applyRegulator() in the same file must send SetRegMode from STBY_RC, the only mode the LR2021 takes it in, and read
 // the verdict itself so a refusal cannot fail the next command: a Mesh-Tracker X1 failed init() that way and booted
 // with no radio interface.
+//
+// RadioInterface::checkOrClampConfigLora() in src/mesh/RadioInterface.cpp must hold a wide-LoRa config to the
+// maxWideLoraBandwidthKHz() of RadioLibInterface::instance, which this suite's interface is. The 2.4 GHz Turbo presets
+// run 1625 kHz; the LR2021 and LR11x0 take at most 812.5 there. Let through, begin() rejects the bandwidth, and an
+// LR1121 (T3S3) that reported that init as a success boot-looped on a divide by zero in getTimeOnAir(). These tests
+// fail if the check is dropped, or if its boundary also refuses 812.5 kHz, which would cost every non-Turbo preset.
 
 #include "RecordingHal.h"
 #include "TestUtil.h"
@@ -199,6 +205,53 @@ static void test_lr20x0_applyRegulator_keeps_a_refused_SetRegMode_to_itself()
     TEST_ASSERT_EQUAL_INT16(RADIOLIB_ERR_NONE, iface.setCrc());
 }
 
+static meshtastic_Config_LoRaConfig lora24Preset(meshtastic_Config_LoRaConfig_ModemPreset preset)
+{
+    meshtastic_Config_LoRaConfig cfg = meshtastic_Config_LoRaConfig_init_zero;
+    cfg.region = meshtastic_Config_LoRaConfig_RegionCode_LORA_24;
+    cfg.use_preset = true;
+    cfg.modem_preset = preset;
+    return cfg;
+}
+
+// The boot-loop config: LONG_TURBO on LORA_24 is refused, and the clamp lands on the region default, which fits.
+static void test_lr20x0_wideLora_turboPreset_clampsToRegionDefault()
+{
+    RecordingHal &hal = freshHal();
+    (void)lr20x0Interface(hal);
+    auto cfg = lora24Preset(meshtastic_Config_LoRaConfig_ModemPreset_LONG_TURBO);
+    TEST_ASSERT_FALSE_MESSAGE(RadioInterface::validateConfigLora(cfg), "1625 kHz Turbo preset accepted for an 812.5 kHz radio");
+    RadioInterface::clampConfigLora(cfg);
+    TEST_ASSERT_EQUAL(getRegion(meshtastic_Config_LoRaConfig_RegionCode_LORA_24)->getDefaultPreset(), cfg.modem_preset);
+    TEST_ASSERT_TRUE(RadioInterface::validateConfigLora(cfg));
+}
+
+// The other side of the boundary: an 812.5 kHz preset is exactly the radio's maximum and must stay.
+static void test_lr20x0_wideLora_812kHzPreset_staysValid()
+{
+    RecordingHal &hal = freshHal();
+    (void)lr20x0Interface(hal);
+    auto cfg = lora24Preset(meshtastic_Config_LoRaConfig_ModemPreset_SHORT_FAST);
+    TEST_ASSERT_TRUE(RadioInterface::validateConfigLora(cfg));
+    RadioInterface::clampConfigLora(cfg);
+    TEST_ASSERT_EQUAL(meshtastic_Config_LoRaConfig_ModemPreset_SHORT_FAST, cfg.modem_preset);
+}
+
+// A custom 1625 kHz bandwidth reaches begin() just the same, so it is clamped to the region default's width.
+static void test_lr20x0_wideLora_custom1625kHz_clampsBandwidth()
+{
+    RecordingHal &hal = freshHal();
+    (void)lr20x0Interface(hal);
+    auto cfg = lora24Preset(meshtastic_Config_LoRaConfig_ModemPreset_LONG_FAST);
+    cfg.use_preset = false;
+    cfg.bandwidth = bwKHzToCode(1625.0f);
+    cfg.spread_factor = 7;
+    cfg.coding_rate = 5;
+    TEST_ASSERT_FALSE(RadioInterface::validateConfigLora(cfg));
+    RadioInterface::clampConfigLora(cfg);
+    TEST_ASSERT_EQUAL_FLOAT(812.5f, bwCodeToKHz(cfg.bandwidth));
+}
+
 static void runLr20x0InterfaceTests()
 {
     RUN_TEST(test_lr20x0_isChannelActive_starts_a_cad_the_chip_accepts);
@@ -208,4 +261,7 @@ static void runLr20x0InterfaceTests()
     RUN_TEST(test_lr20x0_isChannelActive_reports_a_refused_cad_free);
     RUN_TEST(test_lr20x0_applyRegulator_sends_SetRegMode_from_standby_rc);
     RUN_TEST(test_lr20x0_applyRegulator_keeps_a_refused_SetRegMode_to_itself);
+    RUN_TEST(test_lr20x0_wideLora_turboPreset_clampsToRegionDefault);
+    RUN_TEST(test_lr20x0_wideLora_812kHzPreset_staysValid);
+    RUN_TEST(test_lr20x0_wideLora_custom1625kHz_clampsBandwidth);
 }

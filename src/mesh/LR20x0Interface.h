@@ -33,6 +33,9 @@ template <class T> class LR20x0Interface : public RadioLibInterface
 
     bool isIRQPending() override { return lora.getIrqFlags() != 0; }
 
+    /// RadioLib's LR2021 setBandwidth() tops out at 1000 kHz; 812.5 is the widest wide-LoRa preset width it takes
+    float maxWideLoraBandwidthKHz() override { return 812.5f; }
+
 #ifdef LR20X0_AGC_RESET
     bool resetAGC() override;
 #endif

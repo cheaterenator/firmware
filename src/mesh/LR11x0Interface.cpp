@@ -266,9 +266,10 @@ template <typename T> bool LR11x0Interface<T>::init()
     if (res == RADIOLIB_ERR_CHIP_NOT_FOUND || lr11x0SpiFailed(res))
         return false;
 
+    // Own status, not `res`: overwriting a failed begin() with this read reported a half-configured radio as up,
+    // and its unset spreading factor then divided by zero in getTimeOnAir()
     LR11x0VersionInfo_t version;
-    res = lora.getVersionInfo(&version);
-    if (res == RADIOLIB_ERR_NONE) {
+    if (lora.getVersionInfo(&version) == RADIOLIB_ERR_NONE) {
         // INFO, not radio debug: a transceiver firmware too old for a preset is otherwise invisible in a normal log
         LOG_INFO("LR11x0 Device %d, HW %d, FW %d.%d, WiFi %d.%d, GNSS %d.%d", version.device, version.hardware, version.fwMajor,
                  version.fwMinor, version.fwMajorWiFi, version.fwMinorWiFi, version.fwGNSS, version.almanacGNSS);

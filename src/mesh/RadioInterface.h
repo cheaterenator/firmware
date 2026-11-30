@@ -190,6 +190,10 @@ class RadioInterface
     /// multiband chips like the LR1121 keep the default.
     virtual bool supportsSubGhz() { return true; }
 
+    /// Widest LoRa bandwidth (kHz) the radio runs in a wide-LoRa (2.4 GHz) region. SX128x does the full 1625 kHz
+    /// of the Turbo presets; the LR11x0 and LR20x0 stop at 812.5 kHz there.
+    virtual float maxWideLoraBandwidthKHz() { return 1625.0f; }
+
     /// Prepare hardware for sleep.  Call this _only_ for deep sleep, not needed for light sleep.
     virtual bool sleep() { return true; }
 
