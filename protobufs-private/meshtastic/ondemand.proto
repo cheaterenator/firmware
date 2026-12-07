@@ -229,6 +229,8 @@ enum OnDemandType {
     UNKNOWN_TYPE = 0;
     REQUEST_PACKET_RX_HISTORY = 1;
     RESPONSE_PACKET_RX_HISTORY = 2;
+    // Split over several packets (packet_index 1..packet_total). With no node online it answers with one
+    // packet holding an empty list (fw+ 2026-12 on; older nodes sent nothing at all).
     REQUEST_NODES_ONLINE = 3;
     RESPONSE_NODES_ONLINE = 4;
     REQUEST_PING = 5;

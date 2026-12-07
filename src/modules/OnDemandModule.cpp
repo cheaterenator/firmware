@@ -347,9 +347,13 @@ void OnDemandModule::sendSegmentedNodeList(const meshtastic_MeshPacket &mp)
              totalPackets);
     if (totalPackets == 0) {
         // Either nodeDB has nothing but ourselves/stale entries (sinceLastSeen >= NUM_ONLINE_SECS), or
-        // totalNodes itself is 0 - either way, no segment is ever sent, so the requester sees no response at
-        // all rather than an empty list.
-        LOG_WARN("OnDemand: NodesList has 0 online nodes to report - no response will be sent");
+        // totalNodes itself is 0. Answer with one empty list, as for favorite/ignored nodes, so the
+        // requester can tell "nobody online" from a lost answer.
+        LOG_INFO("OnDemand: NodesList has 0 online nodes to report - answering with an empty list");
+        onDemand.variant.response.response_data.node_list.node_list_count = 0;
+        onDemand.packet_index = onDemand.packet_total = 1;
+        sendPacketToRequester(onDemand, mp);
+        return;
     }
 
     int idx = 0;
