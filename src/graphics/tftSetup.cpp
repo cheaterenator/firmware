@@ -420,11 +420,17 @@ void tftSetup(void)
         static char *touch[] = {"NOTOUCH", "XPT2046", "STMPE610", "GT911", "FT5x06"};
 #if defined(USE_X11) || defined(USE_SDL)
         if (portduino_config.displayPanel == x11) {
+#if defined(USE_SDL)
+            // the X11 panel of config.yaml, shown in device-ui's SDL window instead
+            constexpr auto desktopDevice = DisplayDriverConfig::device_t::SDL;
+#else
+            constexpr auto desktopDevice = DisplayDriverConfig::device_t::X11;
+#endif
             if (portduino_config.displayWidth && portduino_config.displayHeight)
-                displayConfig = DisplayDriverConfig(DisplayDriverConfig::device_t::X11, (uint16_t)portduino_config.displayWidth,
+                displayConfig = DisplayDriverConfig(desktopDevice, (uint16_t)portduino_config.displayWidth,
                                                     (uint16_t)portduino_config.displayHeight);
             else
-                displayConfig.device(DisplayDriverConfig::device_t::X11);
+                displayConfig.device(desktopDevice);
         } else
 #elif defined(USE_FRAMEBUFFER)
         if (portduino_config.displayPanel == fb) {
