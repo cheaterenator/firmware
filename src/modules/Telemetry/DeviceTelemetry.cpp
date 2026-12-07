@@ -150,6 +150,9 @@ meshtastic_MeshPacket *DeviceTelemetryModule::allocReply()
         } else if (decoded->which_variant == meshtastic_Telemetry_local_stats_tag) {
             LOG_INFO("Device telemetry reply w/ LocalStats to request");
             return allocDataProtobuf(getLocalStatsTelemetry());
+        } else if (decoded->which_variant == meshtastic_Telemetry_local_stats_extended_tag) {
+            LOG_INFO("Device telemetry reply w/ LocalStatsExtended to request");
+            return allocDataProtobuf(getLocalStatsExtendedTelemetry());
         }
     }
     return NULL;
