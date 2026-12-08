@@ -8,6 +8,7 @@
 #include "Throttle.h"
 #include "concurrency/LockGuard.h"
 #include "gps/RTC.h"
+#include "meshUtils.h"
 
 #define START1 0x94
 #define START2 0xc3
@@ -285,6 +286,8 @@ const uint8_t *StreamAPI::encodeLogRecord(meshtastic_LogRecord_Level level, cons
     size_t messageLen = strlen(message);
     if (messageLen > 0 && message[messageLen - 1] == '\n')
         message[messageLen - 1] = '\0';
+    // nanopb refuses to encode invalid UTF-8
+    sanitizeUtf8(message, sizeof(fromRadioScratchLog.log_record.message));
 
     len = pb_encode_to_bytes(txBufLog + HEADER_LEN, meshtastic_FromRadio_size, &meshtastic_FromRadio_msg, &fromRadioScratchLog);
     return txBufLog + HEADER_LEN;

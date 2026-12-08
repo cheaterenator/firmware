@@ -468,43 +468,30 @@ ErrorCode MeshService::sendToMesh(meshtastic_MeshPacket *p, RxSource src, bool c
     return res;
 }
 
-bool MeshService::trySendPosition(NodeNum dest, bool wantReplies)
+MeshService::PingResult MeshService::trySendPosition(NodeNum dest, bool wantReplies)
 {
     meshtastic_NodeInfoLite *node = nodeDB->getMeshNode(nodeDB->getNodeNum());
 
     assert(node);
 
-    if (nodeDB->hasValidPosition(node)) {
 #if HAS_GPS && !MESHTASTIC_EXCLUDE_GPS
-        if (positionModule) {
-            if (!config.position.fixed_position && !nodeDB->hasLocalPositionSinceBoot()) {
-                LOG_DEBUG("Skip position ping; no fresh position since boot");
-                return false;
-            }
-            // Prefer the node's current channel, but fall back to the position channel
-            // (matching PositionModule::sendOurPosition() behavior).
-            uint8_t sendChan = node->channel;
-            if (getPositionPrecisionForChannel(sendChan) == 0 && !findPositionChannel(sendChan)) {
-                // No channel with position enabled: fall back to sending nodeinfo, as before.
-                if (nodeInfoModule) {
-                    LOG_INFO("No position-enabled channel; send nodeinfo instead to 0x%08x, wantReplies=%d, channel=%d", dest,
-                             wantReplies, node->channel);
-                    nodeInfoModule->sendOurNodeInfo(dest, wantReplies, node->channel);
-                }
-                return false;
-            }
-            LOG_INFO("Send position ping to 0x%08x, wantReplies=%d, channel=%d", dest, wantReplies, sendChan);
-            positionModule->sendOurPosition(dest, wantReplies, sendChan);
-            return true;
-        }
-    } else {
-#endif
-        if (nodeInfoModule) {
-            LOG_INFO("Send nodeinfo ping to 0x%08x, wantReplies=%d, channel=%d", dest, wantReplies, node->channel);
-            nodeInfoModule->sendOurNodeInfo(dest, wantReplies, node->channel);
-        }
+    // Prefer the node's current channel, but fall back to the position channel
+    // (matching PositionModule::sendOurPosition() behavior).
+    uint8_t sendChan = node->channel;
+    if (nodeDB->hasValidPosition(node) && positionModule &&
+        (config.position.fixed_position || nodeDB->hasLocalPositionSinceBoot()) &&
+        (getPositionPrecisionForChannel(sendChan) != 0 || findPositionChannel(sendChan))) {
+        LOG_INFO("Send position ping to 0x%08x, wantReplies=%d, channel=%d", dest, wantReplies, sendChan);
+        if (positionModule->sendOurPosition(dest, wantReplies, sendChan))
+            return PingResult::Position;
     }
-    return false;
+#endif
+    if (nodeInfoModule) {
+        LOG_INFO("Send nodeinfo ping to 0x%08x, wantReplies=%d, channel=%d", dest, wantReplies, node->channel);
+        if (nodeInfoModule->sendOurNodeInfo(dest, wantReplies, node->channel, true))
+            return PingResult::NodeInfo;
+    }
+    return PingResult::NotSent;
 }
 
 // ASCII BEL, the in-band alert marker. Numeric so no control byte sits in the source, and
@@ -743,6 +730,12 @@ int MeshService::onGPSChanged(const meshtastic::GPSStatus *newStatus)
 bool MeshService::isToPhoneQueueEmpty()
 {
     return toPhoneQueue.isEmpty();
+}
+
+bool MeshService::hasToPhoneRoomForTelemetry()
+{
+    // The last free slot stays for mesh traffic, for queues no larger than the cap (Portduino's MaxMessageQueue)
+    return toPhoneQueue.numUsed() < TOPHONE_TELEMETRY_MAX_QUEUED && toPhoneQueue.numFree() > 1;
 }
 
 uint32_t MeshService::GetTimeSinceMeshPacket(const meshtastic_MeshPacket *mp)

@@ -476,6 +476,28 @@ void Router::sendAckNak(meshtastic_Routing_Error err, NodeNum to, PacketId idFro
     routingModule->sendAckNak(err, to, idFrom, chIndex, hopLimit, ackWantsAck, relaySource);
 }
 
+#if !(MESHTASTIC_EXCLUDE_PKI)
+static void noteUnknownKeyNak(NodeNum sender); // floors shared with nakPkiFromUnknownSender()
+#endif
+
+void Router::nakUnknownPublicKey(const meshtastic_MeshPacket *p)
+{
+    for (const auto &answered : unknownKeyAnswered) {
+        if (answered.from == p->from && answered.id == p->id)
+            return; // a later copy of a frame already answered
+    }
+    unknownKeyAnswered[unknownKeyAnswerNext] = {p->from, p->id};
+    unknownKeyAnswerNext = (unknownKeyAnswerNext + 1) % unknownKeyAnswerCapacity;
+
+    LOG_INFO("PKI packet from unknown node, send PKI_UNKNOWN_PUBKEY");
+    sendAckNak(meshtastic_Routing_Error_PKI_UNKNOWN_PUBKEY, getFrom(p), p->id, channels.getPrimaryIndex(),
+               routingModule->getHopLimitForResponse(*p));
+#if !(MESHTASTIC_EXCLUDE_PKI)
+    // The sender has just been told; a plain packet right behind this frame needs no NAK of its own.
+    noteUnknownKeyNak(p->from);
+#endif
+}
+
 void Router::abortSendAndNak(meshtastic_Routing_Error err, meshtastic_MeshPacket *p)
 {
     LOG_ERROR("Error=%d, return NAK and drop packet", err);
@@ -957,6 +979,10 @@ RoutingAuthVerdict passesRoutingAuthGate(meshtastic_MeshPacket *p)
             LOG_WARN("Decryptable packet failed decoding, relay opaquely");
             return RoutingAuthVerdict::OPAQUE_RELAY_ONLY;
         }
+        // The sender's key is missing rather than wrong: no retransmission can decode before it sends a NodeInfo, so it is
+        // told.
+        if (wantsUnknownPublicKeyAnswer(p))
+            return RoutingAuthVerdict::NAK_UNKNOWN_PUBKEY;
         LOG_WARN("Decryptable packet failed decoding, drop");
         return RoutingAuthVerdict::REJECT;
     }
@@ -1315,6 +1341,28 @@ static bool signedDataFits(meshtastic_Data *d)
     return sized && encodedSize + MESHTASTIC_HEADER_LENGTH <= MAX_LORA_PAYLOAD_LEN;
 }
 #endif
+
+bool isPkiFromUnknownKey(const meshtastic_MeshPacket *p)
+{
+#if !(MESHTASTIC_EXCLUDE_PKI)
+    if (!(p->which_payload_variant == meshtastic_MeshPacket_encrypted_tag && p->channel == 0 && isToUs(p) && !isFromUs(p) &&
+          !isBroadcast(p->to) && p->encrypted.size > MESHTASTIC_PKC_OVERHEAD))
+        return false;
+    // The decryptor's own lookup (hot, warm and key-proven cold tier): the answer says that we hold no key for the sender.
+    meshtastic_NodeInfoLite_public_key_t key = {0, {0}};
+    return !nodeDB->copyPublicKeyForDecrypt(p->from, key);
+#else
+    return false;
+#endif
+}
+
+bool wantsUnknownPublicKeyAnswer(const meshtastic_MeshPacket *p)
+{
+    if (!p->want_ack || !isPkiFromUnknownKey(p))
+        return false; // nobody is waiting for the answer
+    // RoutingModule::handleReceivedProtobuf() screened frames before sniffReceived() answered one; the gate answers earlier.
+    return !(owner.is_licensed && nodeDB->getLicenseStatus(p->from) == UserLicenseStatus::NotLicensed);
+}
 
 #if !(MESHTASTIC_EXCLUDE_PKI)
 bool wouldEncryptWithPKC(const meshtastic_MeshPacket *p, ChannelIndex chIndex, bool haveDestKey)
@@ -1927,6 +1975,31 @@ void resetUnknownKeyNakThrottle()
 }
 #endif
 
+// The entry for sender, else a free one, else the one NAKed longest ago.
+static UnknownKeyNakEntry *unknownKeyNakSlot(NodeNum sender, uint32_t now)
+{
+    for (auto &entry : unknownKeyNakSent) {
+        if (entry.sender == sender)
+            return &entry;
+    }
+    UnknownKeyNakEntry *slot = &unknownKeyNakSent[0];
+    for (auto &entry : unknownKeyNakSent) {
+        if (entry.sender == 0)
+            return &entry;
+        if ((uint32_t)(now - entry.lastMs) > (uint32_t)(now - slot->lastMs))
+            slot = &entry;
+    }
+    return slot;
+}
+
+// Counts a PKI_UNKNOWN_PUBKEY NAK sent to sender against the floors, whichever path sent it.
+static void noteUnknownKeyNak(NodeNum sender)
+{
+    const uint32_t now = Time::getMillis();
+    *unknownKeyNakSlot(sender, now) = {sender, Time::skipZero(now)};
+    lastUnknownKeyNakMs = Time::skipZero(now);
+}
+
 /**
  * A PKI packet addressed to us from a sender whose key we lack cannot be decrypted, and
  * passesRoutingAuthGate() rejects it before ReliableRouter::sniffReceived() - the only place that
@@ -1938,6 +2011,9 @@ void resetUnknownKeyNakThrottle()
  * So NAK from here, for want_ack and plain packets alike. p->from is unauthenticated, so the NAKs
  * are rate-limited per sender and globally: a stream of forged senders must not become a stream of
  * transmissions.
+ *
+ * Upstream's Router::nakUnknownPublicKey() now answers want_ack frames through the NAK_UNKNOWN_PUBKEY
+ * verdict, so only plain packets reach this one; its NAKs count against the same floors.
  */
 static void nakPkiFromUnknownSender(const meshtastic_MeshPacket *p)
 {
@@ -1947,28 +2023,9 @@ static void nakPkiFromUnknownSender(const meshtastic_MeshPacket *p)
 
     if (lastUnknownKeyNakMs && Throttle::isWithinTimespanMs(lastUnknownKeyNakMs, kUnknownKeyNakGlobalMs))
         return;
-    UnknownKeyNakEntry *slot = nullptr;
-    for (auto &entry : unknownKeyNakSent) {
-        if (entry.sender == p->from) {
-            if (Throttle::isWithinTimespanMs(entry.lastMs, kUnknownKeyNakPerSenderMs))
-                return;
-            slot = &entry;
-            break;
-        }
-    }
-    const uint32_t now = Time::getMillis();
-    if (!slot) {
-        // Unseen sender: take a free entry, otherwise the one NAKed longest ago.
-        slot = &unknownKeyNakSent[0];
-        for (auto &entry : unknownKeyNakSent) {
-            if (entry.sender == 0) {
-                slot = &entry;
-                break;
-            }
-            if ((uint32_t)(now - entry.lastMs) > (uint32_t)(now - slot->lastMs))
-                slot = &entry;
-        }
-    }
+    const UnknownKeyNakEntry *slot = unknownKeyNakSlot(p->from, Time::getMillis());
+    if (slot->sender == p->from && Throttle::isWithinTimespanMs(slot->lastMs, kUnknownKeyNakPerSenderMs))
+        return;
 
     // A key we do hold that failed is a mismatch or corruption: the sender's NodeInfo would not replace it.
     meshtastic_NodeInfoLite_public_key_t key = {0, {0}};
@@ -1978,8 +2035,7 @@ static void nakPkiFromUnknownSender(const meshtastic_MeshPacket *p)
     LOG_INFO("PKI packet from 0x%08x, whose key we lack; send PKI_UNKNOWN_PUBKEY", p->from);
     routingModule->sendAckNak(meshtastic_Routing_Error_PKI_UNKNOWN_PUBKEY, getFrom(p), p->id, channels.getPrimaryIndex(),
                               routingModule->getHopLimitForResponse(*p));
-    *slot = {p->from, Time::skipZero(now)};
-    lastUnknownKeyNakMs = Time::skipZero(now);
+    noteUnknownKeyNak(p->from);
 }
 #endif
 
@@ -2089,6 +2145,12 @@ void Router::perhapsHandleReceived(meshtastic_MeshPacket *p)
 #if !(MESHTASTIC_EXCLUDE_PKI)
         nakPkiFromUnknownSender(p);
 #endif
+        packetPool.release(p);
+        return;
+    }
+    if (authVerdict == RoutingAuthVerdict::NAK_UNKNOWN_PUBKEY) {
+        // Answered here because sniffReceived() never sees a frame the gate rejects.
+        nakUnknownPublicKey(p);
         packetPool.release(p);
         return;
     }
