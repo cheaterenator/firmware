@@ -12,6 +12,8 @@
 // share one portnum (see MeshModule::callModules()/wantPacket()).
 constexpr meshtastic_PortNum meshtastic_PortNum_FWPLUS_APP = static_cast<meshtastic_PortNum>(354);
 
+class NoiseMonitor;
+
 /**
  * OnDemand diagnostics/query protocol (MT-SW): request/response port (FWPLUS_APP) that lets any
  * node in range ask this node for stats, recent history, or a ping - on demand, instead of waiting for
@@ -109,6 +111,8 @@ class OnDemandModule : public ProtobufModule<meshtastic_OnDemand>, private concu
     meshtastic_Presence_State presenceSentState = meshtastic_Presence_State_UNKNOWN;
     bool presenceEverSent = false; // presenceSentMs is valid
     uint32_t presenceSentMs = 0;
+
+    NoiseMonitor *noiseMonitor = nullptr; // made on the first REQUEST_NOISE_MONITOR
 };
 
 extern OnDemandModule *onDemandModule;

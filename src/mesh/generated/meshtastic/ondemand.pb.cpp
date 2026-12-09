@@ -75,6 +75,12 @@ PB_BIND(meshtastic_FavoriteIgnoredEntry, meshtastic_FavoriteIgnoredEntry, AUTO)
 PB_BIND(meshtastic_FavoriteIgnoredList, meshtastic_FavoriteIgnoredList, AUTO)
 
 
+PB_BIND(meshtastic_NoiseMonitorConfig, meshtastic_NoiseMonitorConfig, AUTO)
+
+
+PB_BIND(meshtastic_NoiseSamples, meshtastic_NoiseSamples, AUTO)
+
+
 PB_BIND(meshtastic_OnDemandRequest, meshtastic_OnDemandRequest, AUTO)
 
 

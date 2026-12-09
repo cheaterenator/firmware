@@ -14,6 +14,8 @@ typedef enum _meshtastic_OnDemandType {
     meshtastic_OnDemandType_UNKNOWN_TYPE = 0,
     meshtastic_OnDemandType_REQUEST_PACKET_RX_HISTORY = 1,
     meshtastic_OnDemandType_RESPONSE_PACKET_RX_HISTORY = 2,
+    /* Split over several packets (packet_index 1..packet_total). With no node online it answers with one
+ packet holding an empty list (fw+ 2026-12 on; older nodes sent nothing at all). */
     meshtastic_OnDemandType_REQUEST_NODES_ONLINE = 3,
     meshtastic_OnDemandType_RESPONSE_NODES_ONLINE = 4,
     meshtastic_OnDemandType_REQUEST_PING = 5,
@@ -76,7 +78,15 @@ typedef enum _meshtastic_OnDemandType {
  RESPONSE_NODES_ONLINE (packet_index 1..packet_total), but with no such node it still answers, with
  one packet holding an empty list. A node that predates these answers with response_type UNKNOWN_TYPE. */
     meshtastic_OnDemandType_REQUEST_FAVORITE_IGNORED_NODES = 40,
-    meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES = 41
+    meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES = 41,
+    /* Live RSSI of the channel (see NoiseSamples above), only for the locally-attached client: request
+ with noise_monitor_config.enabled to start the monitor, and repeat it at least every 10 s to keep it
+ running; it stops on its own after that, or at once on a request with enabled false. While it runs,
+ RESPONSE_NOISE_SAMPLES batches arrive a few times a second. Packets being received are not
+ disturbed, but the readings taken meanwhile show them (NoiseSamples.busy_mask). A request from a
+ remote node is ignored. A node that predates this answers with response_type UNKNOWN_TYPE. */
+    meshtastic_OnDemandType_REQUEST_NOISE_MONITOR = 42,
+    meshtastic_OnDemandType_RESPONSE_NOISE_SAMPLES = 43
 } meshtastic_OnDemandType;
 
 typedef enum _meshtastic_LanStats_Link {
@@ -350,6 +360,33 @@ typedef struct _meshtastic_FavoriteIgnoredList {
     meshtastic_FavoriteIgnoredEntry nodes[20];
 } meshtastic_FavoriteIgnoredList;
 
+/* Starts, keeps up or stops the noise monitor (see OnDemandType.REQUEST_NOISE_MONITOR below). */
+typedef struct _meshtastic_NoiseMonitorConfig {
+    bool enabled;
+    /* Milliseconds between two RSSI samples; 0 = default (25 ms). Held between 10 ms and 1000 ms. */
+    uint32_t interval_ms;
+} meshtastic_NoiseMonitorConfig;
+
+/* A batch of instantaneous RSSI readings of the channel this node listens on, taken while the noise
+ monitor runs. Several batches a second go to the locally-attached client only, never to the mesh. */
+typedef struct _meshtastic_NoiseSamples {
+    /* Milliseconds between two samples as configured; 0 = this node has no radio it can sample (no
+ samples follow, and the monitor does not run). */
+    uint32_t interval_ms;
+    /* Number of the first sample of this batch, counting the readings taken since the monitor started:
+ a jump against the previous batch's first_seq + its sample count shows batches that were lost. */
+    uint32_t first_seq;
+    /* RSSI at the antenna in dBm, oldest first. */
+    pb_size_t rssi_count;
+    int8_t rssi[64];
+    /* Bit i set: rssi[i] was read while a packet was being received, so it shows that packet's signal,
+ not the noise. */
+    uint64_t busy_mask;
+    /* Readings that failed since the previous batch because the radio was transmitting or not listening;
+ first_seq does not count them. */
+    uint32_t skipped;
+} meshtastic_NoiseSamples;
+
 typedef struct _meshtastic_OnDemandRequest {
     meshtastic_OnDemandType request_type;
     /* Only present (and only consulted) when request_type == REQUEST_SET_NODE_STATS_BROADCAST_CONFIG. */
@@ -362,6 +399,9 @@ typedef struct _meshtastic_OnDemandRequest {
     /* Only present (and only consulted) when request_type == REQUEST_SET_PRESENCE_CONFIG. */
     bool has_presence_config;
     meshtastic_PresenceConfig presence_config;
+    /* Only present (and only consulted) when request_type == REQUEST_NOISE_MONITOR. */
+    bool has_noise_monitor_config;
+    meshtastic_NoiseMonitorConfig noise_monitor_config;
 } meshtastic_OnDemandRequest;
 
 typedef struct _meshtastic_SnifferState {
@@ -389,6 +429,7 @@ typedef struct _meshtastic_OnDemandResponse {
         meshtastic_Presence presence;
         meshtastic_PresenceConfig presence_config;
         meshtastic_FavoriteIgnoredList favorite_ignored_list;
+        meshtastic_NoiseSamples noise_samples;
     } response_data;
 } meshtastic_OnDemandResponse;
 
@@ -411,8 +452,8 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _meshtastic_OnDemandType_MIN meshtastic_OnDemandType_UNKNOWN_TYPE
-#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES
-#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_FAVORITE_IGNORED_NODES+1))
+#define _meshtastic_OnDemandType_MAX meshtastic_OnDemandType_RESPONSE_NOISE_SAMPLES
+#define _meshtastic_OnDemandType_ARRAYSIZE ((meshtastic_OnDemandType)(meshtastic_OnDemandType_RESPONSE_NOISE_SAMPLES+1))
 
 #define _meshtastic_LanStats_Link_MIN meshtastic_LanStats_Link_NONE
 #define _meshtastic_LanStats_Link_MAX meshtastic_LanStats_Link_ETHERNET
@@ -443,6 +484,8 @@ extern "C" {
 #define meshtastic_LanStats_link_ENUMTYPE meshtastic_LanStats_Link
 
 #define meshtastic_Presence_state_ENUMTYPE meshtastic_Presence_State
+
+
 
 
 
@@ -478,7 +521,9 @@ extern "C" {
 #define meshtastic_PresenceConfig_init_default   {0}
 #define meshtastic_FavoriteIgnoredEntry_init_default {0, 0, 0}
 #define meshtastic_FavoriteIgnoredList_init_default {0, {meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default, meshtastic_FavoriteIgnoredEntry_init_default}}
-#define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_default, false, meshtastic_LocalStatsBroadcastConfig_init_default, false, meshtastic_PresenceConfig_init_default}
+#define meshtastic_NoiseMonitorConfig_init_default {0, 0}
+#define meshtastic_NoiseSamples_init_default     {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, 0}
+#define meshtastic_OnDemandRequest_init_default  {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_default, false, meshtastic_LocalStatsBroadcastConfig_init_default, false, meshtastic_PresenceConfig_init_default, false, meshtastic_NoiseMonitorConfig_init_default}
 #define meshtastic_SnifferState_init_default     {0}
 #define meshtastic_OnDemandResponse_init_default {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_default}}
 #define meshtastic_OnDemand_init_default         {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_default}}
@@ -505,7 +550,9 @@ extern "C" {
 #define meshtastic_PresenceConfig_init_zero      {0}
 #define meshtastic_FavoriteIgnoredEntry_init_zero {0, 0, 0}
 #define meshtastic_FavoriteIgnoredList_init_zero {0, {meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero, meshtastic_FavoriteIgnoredEntry_init_zero}}
-#define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_zero, false, meshtastic_LocalStatsBroadcastConfig_init_zero, false, meshtastic_PresenceConfig_init_zero}
+#define meshtastic_NoiseMonitorConfig_init_zero  {0, 0}
+#define meshtastic_NoiseSamples_init_zero        {0, 0, 0, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0, 0}
+#define meshtastic_OnDemandRequest_init_zero     {_meshtastic_OnDemandType_MIN, false, meshtastic_NodeStatsBroadcastConfig_init_zero, false, meshtastic_LocalStatsBroadcastConfig_init_zero, false, meshtastic_PresenceConfig_init_zero, false, meshtastic_NoiseMonitorConfig_init_zero}
 #define meshtastic_SnifferState_init_zero        {0}
 #define meshtastic_OnDemandResponse_init_zero    {_meshtastic_OnDemandType_MIN, 0, {meshtastic_RxPacketHistory_init_zero}}
 #define meshtastic_OnDemand_init_zero            {false, 0, false, 0, 0, {meshtastic_OnDemandRequest_init_zero}}
@@ -605,10 +652,18 @@ extern "C" {
 #define meshtastic_FavoriteIgnoredEntry_favorite_tag 2
 #define meshtastic_FavoriteIgnoredEntry_ignored_tag 3
 #define meshtastic_FavoriteIgnoredList_nodes_tag 1
+#define meshtastic_NoiseMonitorConfig_enabled_tag 1
+#define meshtastic_NoiseMonitorConfig_interval_ms_tag 2
+#define meshtastic_NoiseSamples_interval_ms_tag  1
+#define meshtastic_NoiseSamples_first_seq_tag    2
+#define meshtastic_NoiseSamples_rssi_tag         3
+#define meshtastic_NoiseSamples_busy_mask_tag    4
+#define meshtastic_NoiseSamples_skipped_tag      5
 #define meshtastic_OnDemandRequest_request_type_tag 1
 #define meshtastic_OnDemandRequest_node_stats_broadcast_config_tag 2
 #define meshtastic_OnDemandRequest_local_stats_broadcast_config_tag 3
 #define meshtastic_OnDemandRequest_presence_config_tag 4
+#define meshtastic_OnDemandRequest_noise_monitor_config_tag 5
 #define meshtastic_SnifferState_enabled_tag      1
 #define meshtastic_OnDemandResponse_response_type_tag 1
 #define meshtastic_OnDemandResponse_rx_packet_history_tag 2
@@ -628,6 +683,7 @@ extern "C" {
 #define meshtastic_OnDemandResponse_presence_tag 16
 #define meshtastic_OnDemandResponse_presence_config_tag 17
 #define meshtastic_OnDemandResponse_favorite_ignored_list_tag 18
+#define meshtastic_OnDemandResponse_noise_samples_tag 19
 #define meshtastic_OnDemand_packet_index_tag     1
 #define meshtastic_OnDemand_packet_total_tag     2
 #define meshtastic_OnDemand_request_tag          3
@@ -826,16 +882,33 @@ X(a, STATIC,   REPEATED, MESSAGE,  nodes,             1)
 #define meshtastic_FavoriteIgnoredList_DEFAULT NULL
 #define meshtastic_FavoriteIgnoredList_nodes_MSGTYPE meshtastic_FavoriteIgnoredEntry
 
+#define meshtastic_NoiseMonitorConfig_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, BOOL,     enabled,           1) \
+X(a, STATIC,   SINGULAR, UINT32,   interval_ms,       2)
+#define meshtastic_NoiseMonitorConfig_CALLBACK NULL
+#define meshtastic_NoiseMonitorConfig_DEFAULT NULL
+
+#define meshtastic_NoiseSamples_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, UINT32,   interval_ms,       1) \
+X(a, STATIC,   SINGULAR, UINT32,   first_seq,         2) \
+X(a, STATIC,   REPEATED, SINT32,   rssi,              3) \
+X(a, STATIC,   SINGULAR, FIXED64,  busy_mask,         4) \
+X(a, STATIC,   SINGULAR, UINT32,   skipped,           5)
+#define meshtastic_NoiseSamples_CALLBACK NULL
+#define meshtastic_NoiseSamples_DEFAULT NULL
+
 #define meshtastic_OnDemandRequest_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, UENUM,    request_type,      1) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  node_stats_broadcast_config,   2) \
 X(a, STATIC,   OPTIONAL, MESSAGE,  local_stats_broadcast_config,   3) \
-X(a, STATIC,   OPTIONAL, MESSAGE,  presence_config,   4)
+X(a, STATIC,   OPTIONAL, MESSAGE,  presence_config,   4) \
+X(a, STATIC,   OPTIONAL, MESSAGE,  noise_monitor_config,   5)
 #define meshtastic_OnDemandRequest_CALLBACK NULL
 #define meshtastic_OnDemandRequest_DEFAULT NULL
 #define meshtastic_OnDemandRequest_node_stats_broadcast_config_MSGTYPE meshtastic_NodeStatsBroadcastConfig
 #define meshtastic_OnDemandRequest_local_stats_broadcast_config_MSGTYPE meshtastic_LocalStatsBroadcastConfig
 #define meshtastic_OnDemandRequest_presence_config_MSGTYPE meshtastic_PresenceConfig
+#define meshtastic_OnDemandRequest_noise_monitor_config_MSGTYPE meshtastic_NoiseMonitorConfig
 
 #define meshtastic_SnifferState_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, BOOL,     enabled,           1)
@@ -860,7 +933,8 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,local_stats_broadcast_config,r
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,lan_stats,response_data.lan_stats),  15) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence,response_data.presence),  16) \
 X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,presence_config,response_data.presence_config),  17) \
-X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,favorite_ignored_list,response_data.favorite_ignored_list),  18)
+X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,favorite_ignored_list,response_data.favorite_ignored_list),  18) \
+X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,noise_samples,response_data.noise_samples),  19)
 #define meshtastic_OnDemandResponse_CALLBACK NULL
 #define meshtastic_OnDemandResponse_DEFAULT NULL
 #define meshtastic_OnDemandResponse_response_data_rx_packet_history_MSGTYPE meshtastic_RxPacketHistory
@@ -880,6 +954,7 @@ X(a, STATIC,   ONEOF,    MESSAGE,  (response_data,favorite_ignored_list,response
 #define meshtastic_OnDemandResponse_response_data_presence_MSGTYPE meshtastic_Presence
 #define meshtastic_OnDemandResponse_response_data_presence_config_MSGTYPE meshtastic_PresenceConfig
 #define meshtastic_OnDemandResponse_response_data_favorite_ignored_list_MSGTYPE meshtastic_FavoriteIgnoredList
+#define meshtastic_OnDemandResponse_response_data_noise_samples_MSGTYPE meshtastic_NoiseSamples
 
 #define meshtastic_OnDemand_FIELDLIST(X, a) \
 X(a, STATIC,   OPTIONAL, UINT32,   packet_index,      1) \
@@ -914,6 +989,8 @@ extern const pb_msgdesc_t meshtastic_Presence_msg;
 extern const pb_msgdesc_t meshtastic_PresenceConfig_msg;
 extern const pb_msgdesc_t meshtastic_FavoriteIgnoredEntry_msg;
 extern const pb_msgdesc_t meshtastic_FavoriteIgnoredList_msg;
+extern const pb_msgdesc_t meshtastic_NoiseMonitorConfig_msg;
+extern const pb_msgdesc_t meshtastic_NoiseSamples_msg;
 extern const pb_msgdesc_t meshtastic_OnDemandRequest_msg;
 extern const pb_msgdesc_t meshtastic_SnifferState_msg;
 extern const pb_msgdesc_t meshtastic_OnDemandResponse_msg;
@@ -943,6 +1020,8 @@ extern const pb_msgdesc_t meshtastic_OnDemand_msg;
 #define meshtastic_PresenceConfig_fields &meshtastic_PresenceConfig_msg
 #define meshtastic_FavoriteIgnoredEntry_fields &meshtastic_FavoriteIgnoredEntry_msg
 #define meshtastic_FavoriteIgnoredList_fields &meshtastic_FavoriteIgnoredList_msg
+#define meshtastic_NoiseMonitorConfig_fields &meshtastic_NoiseMonitorConfig_msg
+#define meshtastic_NoiseSamples_fields &meshtastic_NoiseSamples_msg
 #define meshtastic_OnDemandRequest_fields &meshtastic_OnDemandRequest_msg
 #define meshtastic_SnifferState_fields &meshtastic_SnifferState_msg
 #define meshtastic_OnDemandResponse_fields &meshtastic_OnDemandResponse_msg
@@ -964,7 +1043,9 @@ extern const pb_msgdesc_t meshtastic_OnDemand_msg;
 #define meshtastic_NodeStatsBroadcastConfig_size 8
 #define meshtastic_NodeStats_size                265
 #define meshtastic_NodesList_size                710
-#define meshtastic_OnDemandRequest_size          34
+#define meshtastic_NoiseMonitorConfig_size       8
+#define meshtastic_NoiseSamples_size             219
+#define meshtastic_OnDemandRequest_size          44
 #define meshtastic_OnDemandResponse_size         715
 #define meshtastic_OnDemand_size                 724
 #define meshtastic_Ping_size                     22

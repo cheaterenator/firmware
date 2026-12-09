@@ -406,6 +406,13 @@ class RadioLibInterface : public RadioInterface, protected concurrency::Notified
     void updateNoiseFloor();
 
     /**
+     * One instantaneous RSSI reading at the antenna, for the fw+ noise monitor. False while the radio is
+     * transmitting or not listening. busy reports a packet being received at that moment: the reading then
+     * shows that packet, not the noise. Reading does not disturb the reception. Same slow-path rule as above.
+     */
+    bool sampleRssiNow(int16_t &rssi, bool &busy);
+
+    /**
      * Check if we have collected any noise floor samples
      */
     bool hasNoiseFloorSamples();

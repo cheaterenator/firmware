@@ -11,3 +11,4 @@
 *NodeStats.firmware_version max_size:18
 *RoutingErrorsHistory.routing_errors max_count:40
 *FavoriteIgnoredList.nodes max_count:20
+*NoiseSamples.rssi max_count:64 int_size:IS_8

@@ -4,6 +4,7 @@
 #include "FSCommon.h"
 #include "MeshService.h"
 #include "NodeDB.h"
+#include "NoiseMonitor.h"
 #include "PhoneAPI.h"
 #include "PowerStatus.h"
 #include "RadioLibInterface.h"
@@ -237,6 +238,17 @@ bool OnDemandModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, mes
             LOG_WARN("OnDemand: REQUEST_SET_PRESENCE_CONFIG from=0x%08x had no config payload, ignoring", mp.from);
         }
         sendPacketToRequester(preparePresenceConfig(), mp);
+        break;
+    case meshtastic_OnDemandType_REQUEST_NOISE_MONITOR:
+        // Local-only, like the sniffer: several batches a second for the attached client's chart, no answer
+        // of its own (the batches are the answer)
+        if (mp.from != 0) {
+            LOG_WARN("OnDemand: ignoring REQUEST_NOISE_MONITOR from remote node 0x%08x (local-only)", mp.from);
+            break;
+        }
+        if (!noiseMonitor)
+            noiseMonitor = new NoiseMonitor();
+        noiseMonitor->request(t->variant.request.noise_monitor_config);
         break;
     default: {
         meshtastic_OnDemand unknown = meshtastic_OnDemand_init_zero;

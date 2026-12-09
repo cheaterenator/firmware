@@ -486,6 +486,23 @@ void RadioLibInterface::updateNoiseFloor()
     LOG_TRACE("Noise floor: %d dBm (samples: %d, latest: %d dBm)", currentNoiseFloor, getNoiseFloorSampleCountInternal(), sample);
 }
 
+bool RadioLibInterface::sampleRssiNow(int16_t &rssi, bool &busy)
+{
+    if (!isReceiving || sendingPacket != NULL)
+        return false;
+    int16_t chipRssi;
+    {
+        // Same reason as in updateNoiseFloor(): the readout task must not land between these chip reads
+        RadioSequence seq(this);
+        busy = isActivelyReceiving() || isIRQPending();
+        chipRssi = getCurrentRSSI();
+    }
+    if (!isValidNoiseRssi(chipRssi))
+        return false;
+    rssi = rssiAtAntenna(chipRssi);
+    return true;
+}
+
 uint8_t RadioLibInterface::getNoiseFloorSampleCountInternal() const
 {
     return isNoiseFloorBufferFull ? NOISE_FLOOR_SAMPLES : currentSampleIndex;

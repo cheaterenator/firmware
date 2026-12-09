@@ -225,6 +225,32 @@ message FavoriteIgnoredList {
     repeated FavoriteIgnoredEntry nodes = 1;
 }
 
+// Starts, keeps up or stops the noise monitor (see OnDemandType.REQUEST_NOISE_MONITOR below).
+message NoiseMonitorConfig {
+    bool enabled = 1;
+    // Milliseconds between two RSSI samples; 0 = default (25 ms). Held between 10 ms and 1000 ms.
+    uint32 interval_ms = 2;
+}
+
+// A batch of instantaneous RSSI readings of the channel this node listens on, taken while the noise
+// monitor runs. Several batches a second go to the locally-attached client only, never to the mesh.
+message NoiseSamples {
+    // Milliseconds between two samples as configured; 0 = this node has no radio it can sample (no
+    // samples follow, and the monitor does not run).
+    uint32 interval_ms = 1;
+    // Number of the first sample of this batch, counting the readings taken since the monitor started:
+    // a jump against the previous batch's first_seq + its sample count shows batches that were lost.
+    uint32 first_seq = 2;
+    // RSSI at the antenna in dBm, oldest first.
+    repeated sint32 rssi = 3;
+    // Bit i set: rssi[i] was read while a packet was being received, so it shows that packet's signal,
+    // not the noise.
+    fixed64 busy_mask = 4;
+    // Readings that failed since the previous batch because the radio was transmitting or not listening;
+    // first_seq does not count them.
+    uint32 skipped = 5;
+}
+
 enum OnDemandType {
     UNKNOWN_TYPE = 0;
     REQUEST_PACKET_RX_HISTORY = 1;
@@ -294,6 +320,14 @@ enum OnDemandType {
     // one packet holding an empty list. A node that predates these answers with response_type UNKNOWN_TYPE.
     REQUEST_FAVORITE_IGNORED_NODES = 40;
     RESPONSE_FAVORITE_IGNORED_NODES = 41;
+    // Live RSSI of the channel (see NoiseSamples above), only for the locally-attached client: request
+    // with noise_monitor_config.enabled to start the monitor, and repeat it at least every 10 s to keep it
+    // running; it stops on its own after that, or at once on a request with enabled false. While it runs,
+    // RESPONSE_NOISE_SAMPLES batches arrive a few times a second. Packets being received are not
+    // disturbed, but the readings taken meanwhile show them (NoiseSamples.busy_mask). A request from a
+    // remote node is ignored. A node that predates this answers with response_type UNKNOWN_TYPE.
+    REQUEST_NOISE_MONITOR = 42;
+    RESPONSE_NOISE_SAMPLES = 43;
 }
 
 message OnDemandRequest {
@@ -305,6 +339,8 @@ message OnDemandRequest {
     optional LocalStatsBroadcastConfig local_stats_broadcast_config = 3;
     // Only present (and only consulted) when request_type == REQUEST_SET_PRESENCE_CONFIG.
     optional PresenceConfig presence_config = 4;
+    // Only present (and only consulted) when request_type == REQUEST_NOISE_MONITOR.
+    optional NoiseMonitorConfig noise_monitor_config = 5;
 }
 
 message SnifferState {
@@ -331,6 +367,7 @@ message OnDemandResponse {
         Presence presence = 16;
         PresenceConfig presence_config = 17;
         FavoriteIgnoredList favorite_ignored_list = 18;
+        NoiseSamples noise_samples = 19;
     }
 }
 
