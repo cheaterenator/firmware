@@ -111,10 +111,11 @@ Lora:
 ### Some devices, like the pinedio, may require spidev0.1 as a workaround.
 #  spidev: spidev0.0
 
-### Deprecated location for User Button:
-
 #GPIO:
-#  User: 6
+#  User: 6  # Deprecated location for the User Button; use Input.User
+### Extra GPIO lines for meshtasticd to claim (e.g. for Remote Hardware)
+#  ExtraPins:
+#    - 22
 
 ### Define GPS
 
@@ -122,8 +123,6 @@ GPS:
 #  SerialPath: /dev/ttyS0  # Use a physical serial GPS device (mutually exclusive with GpsdHost)
 #  GpsdHost: localhost      # Use gpsd daemon as GPS source instead of a serial device
 #  GpsdPort: 2947           # gpsd TCP port (default: 2947)
-#  ExtraPins:
-#    - 22
 
 ### Serial module: the host tty it reads and writes, in place of rxd/txd pins.
 ### pty:<link> creates a virtual port and links it at <link> for another program to open.
@@ -248,7 +247,7 @@ Input:
 #    cancel: [1B, 1D, 1E]
 
 ### Standard User Button Config
-#  UserButton: 6
+#  User: 6
 
 ### Trackball/Joystick input
 #  TrackballUp: 6

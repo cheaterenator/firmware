@@ -1,0 +1,14 @@
+# CLEAN. Display.Rotate is read as true/false (swap width and height) and
+# Touchscreen.Rotate as a 0-3 quarter-turn count. The checker must judge each by
+# the type loadConfig() reads: an earlier one had the two swapped and warned on both.
+Lora:
+  Module: sim
+  spidev: spidev9.7
+Display:
+  Panel: ILI9488
+  spidev: spidev1.0
+  Rotate: true
+Touchscreen:
+  Module: XPT2046
+  spidev: spidev0.1
+  Rotate: 2

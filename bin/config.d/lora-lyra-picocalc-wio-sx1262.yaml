@@ -15,7 +15,9 @@ Lora:
   Busy: 23
   Reset: 22
   RXen: 0
-  gpiochip: 1
+  # Every pin here, CS included, is on gpiochip 0: a second "gpiochip:" key used to sit on
+  # this line, but yaml-cpp keeps the first of duplicate keys, so it was never applied.
+  # A pin on another chip takes its own mapping, e.g. CS: { pin: 9, gpiochip: 1, line: 9 }
   CS: 9
   SCK: 11
 #  TXen: bridge to DIO2 on E22 module

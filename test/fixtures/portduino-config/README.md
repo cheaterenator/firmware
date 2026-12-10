@@ -120,6 +120,7 @@ way, so the statement arrives as YAML and is answered at runtime.
 | `tcxo-optional-sx1262.yaml`        | Clean. Another family, explicit Vref, which is the one reported.                       |
 | `tcxo-optional-unsupported.yaml`   | An SX128x has no TCXO reference to probe for, so the key is inert.                     |
 | `tcxo-optional-contradiction.yaml` | `DIO3_TCXO_VOLTAGE: false` asks for DIO3 to be left alone; the probe drives it anyway. |
+| `tcxo-delay.yaml`                  | Clean. `DIO3_TCXO_DELAY_US` is a key loadConfig() reads, not an unknown one.           |
 
 With the probe asked for and no voltage given, the driver tries the radio default rather
 than skipping the TCXO attempt - otherwise there is nothing to fall back _from_.
@@ -149,6 +150,8 @@ is `uint16_t[22]`, so extra points are dropped and out-of-range values wrap.
 | `webserver-http-port.yaml`       | `Webserver.HTTPPort` out of range is an error; `HTTPBindAll` is a known key.                                                                            |
 | `webserver-http-port-alone.yaml` | `HTTPPort` without `Port` is a warning: the web server never starts, so nothing listens.                                                                |
 | `statusmessage-long.yaml`        | Copied into a `char[80]`, so it is safe but silently shortened to 79 characters.                                                                        |
+| `rotate-types.yaml`              | Clean. `Display.Rotate` is true/false, `Touchscreen.Rotate` a number - an earlier checker had the two swapped.                                          |
+| `input-trackball.yaml`           | `--output-yaml` writes every trackball pin back under the name it is read by (`TrackballLeft`, once emitted as `TrackballLwft`).                        |
 | `configdir-missing.yaml`         | **Crash regression guard** - an unreadable `ConfigDirectory` used to abort meshtasticd (and `--check`) with SIGABRT via an uncaught `filesystem_error`. |
 
 ## Bluetooth

@@ -1,0 +1,11 @@
+# CLEAN. Trackball pins must be written back by --output-yaml under the names
+# loadConfig() reads them by: an emitter that spelled one differently would drop
+# that pin when the dump is loaded again.
+Lora:
+  Module: sim
+Input:
+  TrackballUp: 6
+  TrackballDown: 19
+  TrackballLeft: 5
+  TrackballRight: 26
+  TrackballPress: 13

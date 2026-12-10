@@ -311,7 +311,7 @@ extern struct portduino_config_struct {
     pinMapping userButtonPin = {"Input", "User"};
     pinMapping tbUpPin = {"Input", "TrackballUp"};
     pinMapping tbDownPin = {"Input", "TrackballDown"};
-    pinMapping tbLeftPin = {"Input", "TrackballLwft"};
+    pinMapping tbLeftPin = {"Input", "TrackballLeft"};
     pinMapping tbRightPin = {"Input", "TrackballRight"};
     pinMapping tbPressPin = {"Input", "TrackballPress"};
 

@@ -411,6 +411,9 @@ echo "TCXO probing (Lora.TCXO_OPTIONAL):"
 assert "probe with no Vref names the radio default" 0 tcxo-optional.yaml check \
 	"TCXO probe        : yes, 1600 mV (radio default) and XTAL" \
 	"Result: 0 errors, 0 warnings"
+assert "the TCXO start-up wait is a known key" 0 tcxo-delay.yaml check \
+	"!unknown key 'Lora.DIO3_TCXO_DELAY_US'" \
+	"Result: 0 errors, 0 warnings"
 # The same flag on another family, with an explicit Vref that must be the one reported.
 assert "probe on an SX126x uses the given Vref" 0 tcxo-optional-sx1262.yaml check \
 	"Module            : sx1262" \
@@ -610,6 +613,14 @@ assert "an empty Lora path on a hardware radio is refused" 1 spidev-lora-empty.y
 assert "a later file supplies the radio path" 0 spidev-lora-override/config.yaml check \
 	"!Lora.spidev is empty" \
 	"Result: 0 errors,"
+assert "each Rotate is judged by the type it is read as" 0 rotate-types.yaml check \
+	"!Display.Rotate is not" \
+	"!Touchscreen.Rotate is not" \
+	"Result: 0 errors, 0 warnings"
+assert "trackball pins are written back under the names they are read by" 0 input-trackball.yaml yaml \
+	"TrackballLeft:" \
+	"TrackballPress:" \
+	"!TrackballLwft"
 assert "a display without spidev emits no empty key" 0 spidev-display-default.yaml yaml \
 	"Panel: ILI9488" \
 	'!spidev: ""'

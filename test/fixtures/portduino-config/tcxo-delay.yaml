@@ -1,0 +1,10 @@
+# CLEAN. DIO3_TCXO_DELAY_US is read by loadConfig() (the TCXO start-up wait), so the
+# checker must know it rather than report it as an unknown key.
+Lora:
+  Module: sx1262
+  CS: 21
+  IRQ: 16
+  Busy: 20
+  Reset: 18
+  DIO3_TCXO_VOLTAGE: 1.8
+  DIO3_TCXO_DELAY_US: 2000
