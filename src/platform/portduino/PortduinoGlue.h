@@ -866,7 +866,7 @@ extern struct portduino_config_struct {
         if (config_directory != "")
             out << YAML::Key << "ConfigDirectory" << YAML::Value << config_directory;
         if (api_port != -1)
-            out << YAML::Key << "TCPPort" << YAML::Value << api_port;
+            out << YAML::Key << "APIPort" << YAML::Value << api_port;
         if (mac_address_explicit)
             out << YAML::Key << "MACAddress" << YAML::Value << mac_address;
         if (mac_address_source != "")

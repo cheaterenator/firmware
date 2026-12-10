@@ -412,6 +412,10 @@ assert "a data directory is a known key, and -d overrides it" 0 data-directory.y
 	"Result: 0 errors, 0 warnings"
 assert "a data directory is written back" 0 data-directory.yaml yaml \
 	"DataDirectory: /srv/meshtasticd"
+# Written back under the key it is read by: a TCPPort emitter left the dump on the default port.
+assert "the API port is written back as APIPort" 0 api-port.yaml yaml \
+	"APIPort: 4500" \
+	"!TCPPort"
 assert "a data directory in RAM is flagged" 0 data-directory-volatile.yaml check \
 	"is in RAM" \
 	"Result: 0 errors, 1 warning"

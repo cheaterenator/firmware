@@ -1,0 +1,6 @@
+# CLEAN. --output-yaml must write General.APIPort back under the name loadConfig() reads,
+# or a reloaded dump silently falls back to port 4403.
+Lora:
+  Module: sim
+General:
+  APIPort: 4500

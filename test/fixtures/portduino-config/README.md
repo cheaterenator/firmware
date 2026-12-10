@@ -164,6 +164,7 @@ the key moves the VFS afterwards, before `setup()` loads anything from it. `-d` 
 | `statusmessage-long.yaml`        | Copied into a `char[80]`, so it is safe but silently shortened to 79 characters.                                                                        |
 | `rotate-types.yaml`              | Clean. `Display.Rotate` is true/false, `Touchscreen.Rotate` a number - an earlier checker had the two swapped.                                          |
 | `input-trackball.yaml`           | `--output-yaml` writes every trackball pin back under the name it is read by (`TrackballLeft`, once emitted as `TrackballLwft`).                        |
+| `api-port.yaml`                  | `--output-yaml` writes `General.APIPort` back under that name (it was once emitted as `TCPPort`).                                                       |
 | `configdir-missing.yaml`         | **Crash regression guard** - an unreadable `ConfigDirectory` used to abort meshtasticd (and `--check`) with SIGABRT via an uncaught `filesystem_error`. |
 
 ## Bluetooth
