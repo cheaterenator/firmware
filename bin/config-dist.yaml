@@ -317,6 +317,9 @@ General:
   MaxMessageQueue: 100
   ConfigDirectory: /etc/meshtasticd/config.d/
   AvailableDirectory: /etc/meshtasticd/available.d/
+### Where the node keeps its state (settings, channels, node database, keys). Default: $HOME/.portduino/default.
+### -d/--fsdir on the command line wins. Never in RAM: on OpenWrt /var is /tmp, so use e.g. /etc/meshtasticd/data
+#  DataDirectory: /etc/meshtasticd/data
 #  MACAddress: AA:BB:CC:DD:EE:FF
 #  MACAddressSource: eth0
 #  APIPort: 4403

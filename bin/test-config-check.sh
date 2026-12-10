@@ -405,6 +405,21 @@ assert "modes the LR20x0 does not have" 0 rfswitch-lr2021-wrong-mode.yaml check 
 	"Result: 0 errors, 2 warnings"
 
 echo
+echo "node state directory (General.DataDirectory):"
+# The harness passes -d to every case, which wins, so the key is reported as unused.
+assert "a data directory is a known key, and -d overrides it" 0 data-directory.yaml check \
+	"General.DataDirectory '/srv/meshtasticd' is not used: -d/--fsdir" \
+	"Result: 0 errors, 0 warnings"
+assert "a data directory is written back" 0 data-directory.yaml yaml \
+	"DataDirectory: /srv/meshtasticd"
+assert "a data directory in RAM is flagged" 0 data-directory-volatile.yaml check \
+	"is in RAM" \
+	"Result: 0 errors, 1 warning"
+assert "a relative data directory is flagged" 0 data-directory-relative.yaml check \
+	"is relative" \
+	"Result: 0 errors, 1 warning"
+
+echo
 echo "TCXO probing (Lora.TCXO_OPTIONAL):"
 # With no explicit Vref the TCXO attempt uses the radio default rather than being skipped,
 # otherwise there would be nothing to fall back from.

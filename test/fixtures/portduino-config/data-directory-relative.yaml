@@ -1,0 +1,6 @@
+# FAULT: a relative DataDirectory depends on the directory meshtasticd starts in, which a
+# service manager usually sets to /.
+Lora:
+  Module: sim
+General:
+  DataDirectory: meshtasticd-data

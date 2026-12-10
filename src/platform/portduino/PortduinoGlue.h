@@ -149,6 +149,11 @@ void readGPIOFromYaml(YAML::Node sourceNode, pinMapping &destPin, int pinDefault
 void peripheralsEmit(YAML::Emitter &out);
 // A node number written as `0xea618fb4`, `!a28e145b`, or decimal. Shared by loadConfig and --check.
 bool nodeNumberFromYaml(const YAML::Node &node, uint32_t &out);
+// True for a path in RAM-backed storage that a reboot empties: /tmp, /run and /dev/shm, also when
+// reached through a symlink - on OpenWrt /var is one, to /tmp.
+bool portduinoPathIsVolatile(const std::string &path);
+// True when -d/--fsdir named the VFS directory, which then wins over General.DataDirectory.
+bool portduinoFsDirFromCommandLine();
 #endif
 // A command that outlives its limit is killed, along with anything it started, so a hung script
 // stalls the main loop for at most this long.
@@ -365,6 +370,9 @@ extern struct portduino_config_struct {
     int api_port = -1;
     std::string config_directory = "";
     std::string available_directory = "/etc/meshtasticd/available.d/";
+    // Where the node keeps its state (the portduino VFS: prefs, node database, keys). Empty keeps the
+    // framework's choice, $HOME/.portduino/default; -d/--fsdir on the command line wins over both.
+    std::string data_directory = "";
     int maxtophone = 100;
     int MaxNodes = 200;
 
@@ -865,6 +873,8 @@ extern struct portduino_config_struct {
             out << YAML::Key << "MACAddressSource" << YAML::Value << mac_address_source;
         if (available_directory != "")
             out << YAML::Key << "AvailableDirectory" << YAML::Value << available_directory;
+        if (data_directory != "")
+            out << YAML::Key << "DataDirectory" << YAML::Value << data_directory;
         out << YAML::Key << "MaxMessageQueue" << YAML::Value << maxtophone;
         out << YAML::Key << "MaxNodes" << YAML::Value << MaxNodes;
         out << YAML::EndMap; // General

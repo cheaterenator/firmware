@@ -139,6 +139,18 @@ is `uint16_t[22]`, so extra points are dropped and out-of-range values wrap.
 | `txgain-out-of-range.yaml`   | `-5` and `70000` wrap to a different gain than written.                   |
 | `txgain-too-many.yaml`       | 25 points; everything past the 22nd is dropped.                           |
 
+## Node state directory (`General.DataDirectory`)
+
+Where the node keeps its state - the portduino VFS with prefs, channels, the node database and keys.
+The framework picks a directory before any YAML is read (`-d`, else `$HOME/.portduino/default`), so
+the key moves the VFS afterwards, before `setup()` loads anything from it. `-d` still wins.
+
+| File                           | Expected                                                                                   |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `data-directory.yaml`          | Clean. The harness's own `-d` wins, reported as info; `--output-yaml` writes the key back. |
+| `data-directory-volatile.yaml` | `/tmp` is RAM: the node forgets everything at reboot (on OpenWrt `/var` is `/tmp` too).    |
+| `data-directory-relative.yaml` | A relative path depends on the start directory, usually `/` under a service manager.       |
+
 ## Value types, ranges and units
 
 | File                             | Expected                                                                                                                                                |

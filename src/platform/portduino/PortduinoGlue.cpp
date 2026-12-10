@@ -87,6 +87,21 @@ bool portduinoWindowsPrimaryMac(uint8_t *dmac);
 
 #include "platform/portduino/USBHal.h"
 
+#ifndef ARCH_PORTDUINO_WASM
+#include "PortduinoFS.h" // portduinoVFS, to move the VFS root to General.DataDirectory
+
+// framework-portduino's own command line (-e/--erase, -d/--fsdir), parsed in its main() before
+// portduinoSetup(). The framework defines this struct only inside main.cpp, so it is mirrored
+// here: same name and layout, so the declaration below names that object.
+struct TopArguments {
+    bool erase;
+    char *fsDir;
+};
+extern TopArguments portduinoArguments;
+// framework main.cpp: empties a directory and keeps the directory itself, as -e does.
+int rmrf(char *path);
+#endif
+
 portduino_config_struct portduino_config;
 portduino_status_struct portduino_status;
 
@@ -472,6 +487,77 @@ std::string cleanupNameForAutoconf(std::string name)
     return name;
 }
 
+#ifndef ARCH_PORTDUINO_WASM
+bool portduinoPathIsVolatile(const std::string &path)
+{
+    auto underVolatile = [](std::string p) {
+        std::replace(p.begin(), p.end(), '\\', '/');
+        for (const char *prefix : {"/tmp", "/run", "/dev/shm"}) {
+            const std::string root = prefix;
+            if (p == root || p.rfind(root + "/", 0) == 0)
+                return true;
+        }
+        return false;
+    };
+    if (underVolatile(path))
+        return true;
+    // Resolve symlinks in whatever part of the path exists already: OpenWrt's /var -> /tmp.
+    std::error_code error;
+    const std::filesystem::path resolved = std::filesystem::weakly_canonical(path, error);
+    return !error && underVolatile(resolved.generic_string());
+}
+
+bool portduinoFsDirFromCommandLine()
+{
+    return portduinoArguments.fsDir != nullptr;
+}
+
+// The framework picked the VFS root before any config was read; move it to General.DataDirectory
+// now, while nothing has been loaded from it yet.
+static void applyDataDirectory()
+{
+    if (!portduino_config.data_directory.empty()) {
+        if (portduinoFsDirFromCommandLine()) {
+            std::cout << "General.DataDirectory " << portduino_config.data_directory
+                      << " not used: -d/--fsdir on the command line names the VFS directory" << std::endl;
+        } else {
+            // Kept for the life of the process: the VFS stores the pointer, not a copy.
+            static std::string root;
+            root = portduino_config.data_directory;
+            while (root.size() > 1 && (root.back() == '/' || root.back() == '\\'))
+                root.pop_back();
+
+            std::error_code error;
+            if (std::filesystem::is_directory(root, error)) {
+                if (portduinoArguments.erase) {
+                    // -e emptied the framework's default directory, not this one.
+                    std::cout << "Erasing virtual Filesystem at " << root << std::endl;
+                    rmrf(const_cast<char *>(root.c_str()));
+                }
+            } else {
+                std::filesystem::create_directories(root, error);
+                if (error) {
+                    // Running on with the default directory would quietly start a fresh node.
+                    std::cout << "Unable to create General.DataDirectory " << root << ": " << error.message() << std::endl;
+                    exit(EXIT_FAILURE);
+                }
+                std::filesystem::permissions(root, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace,
+                                             error);
+            }
+            portduinoVFS->mountpoint(root.c_str());
+            std::cout << "Using General.DataDirectory " << root << " as VFS root" << std::endl;
+        }
+    }
+
+    const char *mountpoint = portduinoVFS->mountpoint();
+    if (mountpoint && portduinoPathIsVolatile(mountpoint))
+        std::cout << "Warning: VFS root " << mountpoint
+                  << " is in RAM, so this node's settings and node database are lost at every reboot. "
+                     "Point General.DataDirectory (or -d) at persistent storage."
+                  << std::endl;
+}
+#endif
+
 /** apps run under portduino can optionally define a portduinoSetup() to
  * use portduino specific init code (such as gpioBind) to setup portduino on their host machine,
  * before running 'arduino' code.
@@ -609,6 +695,10 @@ void portduinoSetup()
         std::cout << portduino_config.emit_yaml() << std::endl;
         exit(EXIT_SUCCESS);
     }
+
+    // Before setup() mounts the filesystem and loads /prefs, and before the simulated-radio return
+    // below, so a simulated node keeps its state in the configured place too.
+    applyDataDirectory();
 #endif
 
     if (portduino_config.force_simradio) {
@@ -1732,6 +1822,10 @@ bool applyConfig(YAML::Node yamlConfig)
             }
 
             std::erase(portduino_config.mac_address, ':');
+
+            // Only a file that names it changes it, so a later config.d file cannot clear it by omission.
+            if (yamlConfig["General"]["DataDirectory"])
+                portduino_config.data_directory = (yamlConfig["General"]["DataDirectory"]).as<std::string>("");
         }
     } catch (YAML::Exception &e) {
         // The check report repeats this against the file it came from, so printing it

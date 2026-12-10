@@ -86,7 +86,8 @@ const std::map<std::string, std::set<std::string>> &fixedSchema()
           "SX126X_ANT_SW",
           "GPIO_DETECT_PA"}},
         {"General",
-         {"MACAddress", "MACAddressSource", "MaxNodes", "MaxMessageQueue", "APIPort", "ConfigDirectory", "AvailableDirectory"}},
+         {"MACAddress", "MACAddressSource", "MaxNodes", "MaxMessageQueue", "APIPort", "ConfigDirectory", "AvailableDirectory",
+          "DataDirectory"}},
         {"Config", {"DisplayMode", "EnableUDP", "StatusMessage"}},
         {"Security", {"AdminKeys", "DMShell"}},
         {"Display",
@@ -638,6 +639,7 @@ const std::map<std::string, ValueSpec> &fixedValueSpecs()
         {"General.MaxMessageQueue", {kInt, false}},
         {"General.APIPort", {kInt, false}},
         {"General.ConfigDirectory", {kString, false}},
+        {"General.DataDirectory", {kString, false}},
         {"General.AvailableDirectory", {kString, false}},
         {"Config.DisplayMode", {kString, false}},
         {"Config.EnableUDP", {kBool, false}},
@@ -1526,6 +1528,25 @@ void checkMergedConfig(const PathIndex &paths, std::vector<Finding> &findings)
                                 "General.ConfigDirectory '" + portduino_config.config_directory +
                                     "' is not a directory that can be read, so none of the files that were meant to be "
                                     "loaded from it are being loaded and meshtasticd stops at startup"});
+    }
+
+    if (!portduino_config.data_directory.empty()) {
+        const std::string &dir = portduino_config.data_directory;
+        if (portduinoFsDirFromCommandLine())
+            findings.push_back({kInfo, merged, 0,
+                                "General.DataDirectory '" + dir +
+                                    "' is not used: -d/--fsdir on the command line names the VFS directory instead"});
+        // A leading slash counts as absolute on Windows too, where it means the current drive.
+        if (dir[0] != '/' && dir[0] != '\\' && !std::filesystem::path(dir).is_absolute())
+            findings.push_back({kWarn, merged, 0,
+                                "General.DataDirectory '" + dir +
+                                    "' is relative, so it depends on the directory meshtasticd is started in. A service "
+                                    "manager usually starts it in /, so give a full path"});
+        if (portduinoPathIsVolatile(dir))
+            findings.push_back({kWarn, merged, 0,
+                                "General.DataDirectory '" + dir +
+                                    "' is in RAM (/tmp, /run, /dev/shm, or a symlink to one, like /var on OpenWrt), so the "
+                                    "node's settings and node database are lost at every reboot"});
     }
 
     // strncpy into a char[80] that is then hard null-terminated: safe, but silently

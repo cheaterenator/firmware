@@ -1,0 +1,6 @@
+# FAULT: /tmp is RAM-backed, so a node keeping its state there forgets its settings and
+# node database at every reboot. (On OpenWrt the same happens under /var, a symlink to /tmp.)
+Lora:
+  Module: sim
+General:
+  DataDirectory: /tmp/meshtasticd

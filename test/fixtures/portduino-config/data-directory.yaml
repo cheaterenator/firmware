@@ -1,0 +1,7 @@
+# CLEAN. General.DataDirectory names where the node keeps its state (the VFS). The test
+# harness always passes -d, which wins, so the report says the key is not used - as an
+# info line, not a warning - and --output-yaml still writes it back.
+Lora:
+  Module: sim
+General:
+  DataDirectory: /srv/meshtasticd
