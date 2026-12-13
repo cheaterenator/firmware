@@ -116,6 +116,19 @@ bool isBlockedEventCoordinatePacket(const meshtastic_MeshPacket *p)
 #endif
 }
 
+#ifndef USERPREFS_DROP_BROADCAST_WANT_RESPONSE
+#define USERPREFS_DROP_BROADCAST_WANT_RESPONSE false
+#endif
+bool dropBroadcastWantResponse = USERPREFS_DROP_BROADCAST_WANT_RESPONSE;
+
+bool isDroppedBroadcastWantResponse(const meshtastic_MeshPacket *p)
+{
+    // The bitfield copy of the flag is merged into want_response at decode (perhapsDecode). An opaque packet
+    // (a channel we have no key for) shows neither, so it is relayed as before.
+    return dropBroadcastWantResponse && p->which_payload_variant == meshtastic_MeshPacket_decoded_tag && isBroadcast(p->to) &&
+           !isFromUs(p) && p->decoded.want_response;
+}
+
 #if USERPREFS_BLOCK_POSITION_ON_EVENT_CHANNEL && !MESHTASTIC_EXCLUDE_GPS
 // A remote node's unicast position request to us. Only the reply is generated for these; the packet
 // itself is still dropped by the caller.
@@ -1835,6 +1848,14 @@ void Router::dispatchReceived(meshtastic_MeshPacket *p, RxSource src)
             p->decoded.portnum == meshtastic_PortNum_NEIGHBORINFO_APP &&
             (!moduleConfig.has_neighbor_info || !moduleConfig.neighbor_info.enabled)) {
             LOG_DEBUG("Neighbor info module disabled, ignore packet");
+            cancelSending(p->from, p->id);
+            skipHandle = true;
+        }
+
+        // USERPREFS_DROP_BROADCAST_WANT_RESPONSE: one broadcast asking for replies makes every node that hears it
+        // answer, so we neither act on it nor carry it further. A relay queued from an earlier copy goes too.
+        if (isDroppedBroadcastWantResponse(p)) {
+            LOG_INFO("Drop broadcast with want_response from 0x%08x (port %d)", p->from, p->decoded.portnum);
             cancelSending(p->from, p->id);
             skipHandle = true;
         }

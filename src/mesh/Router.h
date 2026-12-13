@@ -18,6 +18,11 @@ inline bool isCoordinatePortnum(meshtastic_PortNum portnum)
 }
 
 bool isBlockedEventCoordinatePacket(const meshtastic_MeshPacket *p);
+/// Set from USERPREFS_DROP_BROADCAST_WANT_RESPONSE (default off); a variable so tests can switch it.
+extern bool dropBroadcastWantResponse;
+/// A decoded broadcast from another node that asks for replies, while dropBroadcastWantResponse is on. Such a packet
+/// is neither handled nor relayed.
+bool isDroppedBroadcastWantResponse(const meshtastic_MeshPacket *p);
 /// Retarget a locally-originated coordinate packet that would be blocked on the event channel onto the
 /// position channel (see findPositionChannel). Returns true if p->channel was changed; false when the
 /// packet is not a blocked event coordinate packet or no channel carries positions.

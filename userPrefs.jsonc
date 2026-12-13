@@ -131,6 +131,7 @@
   // "USERPREFS_PHONEAPI_REPLAY_MAX_AGE_SECS": "7200", // Replay only records of nodes heard within this many seconds; nothing is replayed while the node has no clock (default: no limit)
   // "USERPREFS_MESH_TIME_RELAXED": "true", // Also set the clock from fixed-position senders (e.g. a gateway with NTP) and on private-key secondary channels; default: GPS/phone positions on the primary channel only
   // "USERPREFS_IGNORE_MESH_TIME_WITH_NTP": "true", // While our own NTP client (Wi-Fi/Ethernet) synced within a day, or is configured and not yet tried (first 10 min of uptime), take no time from other nodes: neither positions nor a remote admin set_time_only
+  // "USERPREFS_DROP_BROADCAST_WANT_RESPONSE": "true", // Drop other nodes' broadcasts that ask for replies (e.g. NodeInfo/position from a freshly configured node): not handled, not relayed, so one frame can't make the whole mesh answer; such a node is learned from its next plain broadcast
   // "USERPREFS_TIME_BEACON_SECS": "3600", // Experimental: while the clock is fresh from NTP/GPS/phone, broadcast a time-only position (LOC_EXTERNAL, no coordinates) on the primary channel every N s, so stock nodes set their clocks from it; 0 = off (default), min 300
   // "USERPREFS_REMOTE_HARDWARE_PKI": "true", // Remote Hardware also takes commands as a PKI DM from a security.admin_key sender (the "gpio" channel keeps working)
   // "USERPREFS_REMOTE_HARDWARE_PKI_ONLY": "true", // As above, and stop honoring the shared-PSK "gpio" channel (local API client still allowed)

@@ -276,6 +276,11 @@ bool NextHopRouter::perhapsRebroadcast(const meshtastic_MeshPacket *p)
         return false;
     }
 #endif
+    // dispatchReceived() keeps a first copy out of the relay; this covers the dupe paths that relay a later copy
+    // (originator retransmission, fallback to flooding, hop_limit upgrade) without going through it.
+    if (isDroppedBroadcastWantResponse(p)) {
+        return false;
+    }
 
     // Check if traffic management wants to exhaust this packet's hops
     bool exhaustHops = false;
