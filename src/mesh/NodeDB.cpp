@@ -4589,7 +4589,7 @@ bool NodeDB::resolveUniqueLastByte(uint8_t lastByte, bool requireDirectNeighbor,
 // returns true if the maximum number of nodes is reached or we are running low on memory
 bool NodeDB::isFull()
 {
-    return (numMeshNodes >= MAX_NUM_NODES) || (memGet.getFreeHeap() < MINIMUM_SAFE_FREE_HEAP);
+    return (numMeshNodes >= MAX_NUM_NODES) || (memGet.getFreeByteHeap() < MINIMUM_SAFE_FREE_HEAP);
 }
 
 bool NodeDB::isHalfEmpty() const
@@ -4597,7 +4597,7 @@ bool NodeDB::isHalfEmpty() const
     // MAX_NUM_NODES is a runtime call on portduino, so read it once. Strictly more than half the
     // slots must be free, and low heap disqualifies the store just as it does in isFull().
     const size_t cap = (size_t)MAX_NUM_NODES;
-    return ((size_t)numMeshNodes * 2 < cap) && (memGet.getFreeHeap() >= MINIMUM_SAFE_FREE_HEAP);
+    return ((size_t)numMeshNodes * 2 < cap) && (memGet.getFreeByteHeap() >= MINIMUM_SAFE_FREE_HEAP);
 }
 
 uint32_t NodeDB::hotNodeLastHeard(NodeNum n) const
