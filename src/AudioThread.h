@@ -14,6 +14,9 @@
 #include <AudioGeneratorRTTTL.h>
 #include <AudioOutputI2S.h>
 #include <ESP8266SAM.h>
+#ifdef ARCH_ESP32
+#include <esp_heap_caps.h>
+#endif
 
 // A board with an I2S amplifier opts in by defining AUDIO_AMP_ENABLE(on) in its variant.h to power the
 // amp on/off around playback (e.g. an enable pin on an I/O expander). The includes below expose the
@@ -40,6 +43,8 @@ class AudioThread : public concurrency::OSThread
 
     void beginRttl(const void *data, uint32_t len)
     {
+        if (!haveI2sMemory())
+            return;
         ampEnable(true);
         setCPUFast(true);
         rtttlFile = std::unique_ptr<AudioFileSourcePROGMEM>(new AudioFileSourcePROGMEM(data, len));
@@ -80,6 +85,8 @@ class AudioThread : public concurrency::OSThread
             i2sRtttl = nullptr;
         }
 
+        if (!haveI2sMemory())
+            return;
         ampEnable(true);
         if (audioOut->begin())
             playLeadIn();
@@ -102,6 +109,22 @@ class AudioThread : public concurrency::OSThread
     }
 
   private:
+    // i2s_driver_install() takes ~4.5 KB of internal DMA RAM (8 x 512 B buffers, descriptors, queue). When that
+    // runs short, IDF 5.5's legacy I2S error path deletes a queue it never created (vQueueDelete(NULL)) and the
+    // node panics, so the sound is skipped instead.
+    static bool haveI2sMemory()
+    {
+#ifdef ARCH_ESP32
+        static constexpr size_t minFreeDma = 8 * 1024;
+        const size_t freeDma = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+        if (freeDma < minFreeDma) {
+            LOG_WARN("Audio: skip sound, %u bytes of internal DMA RAM free, need %u", (unsigned)freeDma, (unsigned)minFreeDma);
+            return false;
+        }
+#endif
+        return true;
+    }
+
     // Amps like the NS4150 need time to leave shutdown, longer when the enable is an I/O expander write.
     // Without a variant's AUDIO_AMP_SETTLE_MS the short system tones are over before any audio gets out.
     static void ampEnable(bool on)
