@@ -4,6 +4,15 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ## 2026-12-19
 
+### Fixed
+
+- SX127x (RF95) radios whose SPI bus dies no longer get stuck receiving garbage until a reboot. Since upstream #12334 turned
+  RadioLib's paranoid SPI mode off, no write is read back. On a heltec-v2_1 whose VSPI lost its clock, every read came back
+  as 0xFF: the IRQ register showed RX_DONE plus a CRC error, and each fake frame was logged as 1271 ms of airtime (channel
+  utilization 2400%). The re-arm after each one still reported success, so the bus restart recovery never ran.
+  `RF95Interface::startReceive()` now reads the VERSION register after arming RX. A reading of 0x00 or 0xFF goes down the
+  chip-state-loss recovery path, which restarts the bus.
+
 ### Added
 
 - Shared `[esp32_eco]` build flags in `variants/esp32/esp32.ini` for classic ESP32 boards without PSRAM: 70 nodes, no environment
