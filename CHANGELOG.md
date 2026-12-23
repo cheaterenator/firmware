@@ -21,6 +21,12 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
   accepts it. A package signed by a key that is not an admin key is refused. Not checked yet: transfer over LoRa, and a
   power cut during the install.
 
+- `bin/lora-ota.py --dest !id` works on a node over LoRa through any attached node with stock firmware, `meshtasticd`
+  included (`--host`): the attached node is only the radio, so no hub firmware is needed. `load --duty` sets the airtime
+  share (0.5 to 4.5%) the target paces itself to, and `install --key` signs the install command, so the attached node does
+  not have to be an admin. A full image takes about 4 hours at 4.5% on ShortFast and about 41 on LongFast, by
+  calculation. Checked only against the real receiver code on a PC, with up to 25% of the frames lost; not over the air.
+
 ### Fixed (branch `lora-ota-qspi`)
 
 - The Xiao's QSPI flash was found on the first boot only: once the firmware had put it into deep power-down, it could not

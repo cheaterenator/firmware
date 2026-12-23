@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""LoRa OTA from the PC: build signed packages, load them into a node over USB/TCP, install and relay them.
+"""LoRa OTA from the PC: build signed packages, load them into a node over USB/TCP or LoRa, install and relay them.
 
   lora-ota.py keygen ota.key                          new signing key (prints its public half)
   lora-ota.py pubkey ota.key                          public key to add to the nodes' security.admin_key
@@ -10,6 +10,11 @@
   lora-ota.py install fw.mota --port COM12            install it (must be the staged image) and reboot
   lora-ota.py seed !a1b2c3d4 --port COM12             relay the staged image to a 0-hop neighbour over LoRa
 
+With --dest !a1b2c3d4 the attached node is only the radio, and status, load, install and seed act on that node over the
+air. Any node running stock firmware will do, meshtasticd included (--host). load needs the target in direct range:
+  lora-ota.py load fw.mota --port COM5 --dest !a1b2c3d4 --duty 4.5
+  lora-ota.py install fw.mota --port COM5 --dest !a1b2c3d4 --key ota.key
+
 The node accepts a package only when its manifest is signed by one of its admin keys. A key file holds the 32-byte
 Curve25519 private key, raw or base64 (the form the apps show); it is only read here, never sent anywhere.
 Formats: ota-common docs/guide.md, src/modules/LoraOta/. Transfer needs `pip install meshtastic`; packing needs nothing.
@@ -19,8 +24,10 @@ import argparse
 import base64
 import hashlib
 import lzma
+import math
 import os
 import queue
+import random
 import re
 import struct
 import sys
@@ -33,7 +40,8 @@ FLAG_LZMA2, FLAG_ARMTHUMB = 0x0002, 0x0004
 MANIFEST = struct.Struct("<IHH32s48s16sIII32sI32sII")
 HEADER = struct.Struct("<BBHHH")
 BLOCK_SIZE = 1024
-MAX_FRAGMENT = 225
+MAX_FRAGMENT = 225  # over USB; over the air RADIO_FRAGMENT, as the node seeder: room for the PKI overhead
+RADIO_FRAGMENT = 200
 INDEX_MANIFEST = 0xFFFF
 APP_END = 0xEA000
 START, MANIFEST_F, BLOCK, PROOF, REQUEST, ACK, DONE, ABORT = range(1, 9)
@@ -51,6 +59,11 @@ REJECTS = {
 }
 RELAY = ["idle", "starting", "sending", "sent", "verified", "failed", "aborted", "timeout", "refused", "no-image"]
 RELAY += ["stopped", "busy"]
+ACTIVATE_TAG = b"LOTA-ACTIVATE"
+# modem_preset -> spreading factor, bandwidth (kHz), coding rate 4/x: modemPresetToParams() in src/mesh/MeshRadio.h
+PRESETS = {0: (11, 250, 5), 1: (12, 125, 8), 2: (12, 62.5, 8), 3: (10, 250, 5), 4: (9, 250, 5), 5: (8, 250, 5)}
+PRESETS |= {6: (7, 250, 5), 7: (11, 125, 8), 8: (7, 500, 5), 9: (11, 500, 8), 10: (9, 125, 5), 11: (10, 125, 5)}
+PRESETS |= {12: (7, 62.5, 6), 13: (8, 62.5, 6), 14: (7, 15.6, 5), 15: (8, 15.6, 6), 16: (9, 500, 5)}
 
 
 # ---------- XEdDSA over Curve25519 keys (Signal spec, sign bit cleared), as ota_xeddsa_verify_raw() checks it
@@ -315,8 +328,25 @@ def print_status(s):
         print(f"relay    !{s['target']:08x} {RELAY[s['relay']] if s['relay'] < len(RELAY) else s['relay']}")
 
 
+def frame_airtime(lora, body):
+    """Seconds on air of one OTA frame carrying `body` bytes, from the attached node's LoRa settings."""
+    sf, bw, cr = PRESETS.get(lora.modem_preset, PRESETS[0])
+    if not lora.use_preset:
+        sf, bw, cr = lora.spread_factor, {31: 31.25, 62: 62.5}.get(lora.bandwidth, lora.bandwidth), lora.coding_rate
+    symbol = 2**sf / bw / 1000
+    size = HEADER.size + body + 34  # LoRa header, PKI tag and nonce, Data protobuf: PACKET_OVERHEAD in LoraOtaModule.cpp
+    low_rate = symbol > 0.016
+    symbols = math.ceil((8 * size - 4 * sf + 44) / (4 * (sf - 2 * low_rate))) * cr + 8
+    return (16 + 4.25 + max(symbols, 8)) * symbol
+
+
+def block_airtime(lora, proof_len):
+    frames = [min(RADIO_FRAGMENT, n - off) for n in (proof_len, BLOCK_SIZE) for off in range(0, n, RADIO_FRAGMENT)]
+    return sum(frame_airtime(lora, n) for n in frames) + 2 * frame_airtime(lora, 0)  # and the target's Ack and Request
+
+
 class Node:
-    """Frames to and from the LoRa OTA module of the attached node."""
+    """Frames to and from the LoRa OTA module of the attached node or, with --dest, of a node it reaches over LoRa."""
 
     def __init__(self, a):
         from pubsub import pub  # both come with the meshtastic package
@@ -333,32 +363,76 @@ class Node:
 
             self.iface = SerialInterface(a.port)
         self.num = self.iface.myInfo.my_node_num
+        self.target = int(a.dest.lstrip("!"), 16) if a.dest else self.num
+        self.remote = self.target != self.num
+        self.lora = self.iface.localNode.localConfig.lora
         self.gap = a.gap / 1000
+        self.fragment = RADIO_FRAGMENT if self.remote else MAX_FRAGMENT
+        self.hops = None  # hop limit of our frames: None = the attached node's own setting
+        self.sent, self.refusal = set(), None
+        if self.remote:
+            if not self.lora.region:
+                sys.exit("the attached node has no LoRa region set: it cannot transmit")
+            self._exchange_keys()
+
+    def _exchange_keys(self):
+        """The frames are PKI DMs: each side needs the other's public key, which travels in NodeInfo."""
+        from google.protobuf.json_format import ParseDict
+        from meshtastic.protobuf import mesh_pb2, portnums_pb2
+
+        def known():
+            return (self.iface.nodesByNum.get(self.target) or {}).get("user", {}).get("publicKey")
+
+        if known():
+            return
+        print(f"no public key for !{self.target:08x} yet, asking for its NodeInfo")
+        me = ParseDict(self.iface.nodesByNum[self.num]["user"], mesh_pb2.User(), ignore_unknown_fields=True)
+        for _ in range(3):
+            self.iface.sendData(me, self.target, portNum=portnums_pb2.NODEINFO_APP, wantResponse=True)
+            end = time.monotonic() + 30
+            while time.monotonic() < end:
+                if known():
+                    return
+                time.sleep(0.5)
+        sys.exit("it did not answer: same region, preset and channel, and in range?")
 
     def _on_receive(self, packet, interface):
-        d = packet["raw"].decoded
-        if d.portnum == PORTNUM and packet["raw"].to == self.num and len(d.payload) >= HEADER.size:
-            self.rx.put((packet["raw"].__getattribute__("from"), HEADER.unpack_from(d.payload), d.payload[HEADER.size :]))
+        raw = packet["raw"]
+        d = raw.decoded
+        if d.portnum == 5 and d.request_id in self.sent:  # ROUTING_APP: the attached node could not send our frame
+            reason = packet["decoded"].get("routing", {}).get("errorReason", "NONE")
+            if reason != "NONE":
+                if reason != self.refusal:
+                    print(f"\nthe attached node did not send a frame: {reason}")
+                self.refusal = reason
+        elif d.portnum == PORTNUM and raw.to == self.num and len(d.payload) >= HEADER.size:
+            self.rx.put((getattr(raw, "from"), HEADER.unpack_from(d.payload), d.payload[HEADER.size :]))
 
     def send(self, kind, body=b"", session=0, index=0, off=0, total=0):
-        self.iface.sendData(HEADER.pack(kind, session, index, off, total) + body, self.num, portNum=PORTNUM)
+        from meshtastic.protobuf import mesh_pb2
+
+        p = self.iface.sendData(
+            HEADER.pack(kind, session, index, off, total) + body, self.target, portNum=PORTNUM, hopLimit=self.hops,
+            priority=mesh_pb2.MeshPacket.Priority.DEFAULT,
+        )  # fmt: skip
+        self.sent.add(p.id)
 
     def send_unit(self, kind, session, index, data):
         if not data:
             self.send(kind, session=session, index=index)
-        for off in range(0, len(data), MAX_FRAGMENT):
-            self.send(kind, data[off : off + MAX_FRAGMENT], session, index, off, len(data))
+        for off in range(0, len(data), self.fragment):
+            self.send(kind, data[off : off + self.fragment], session, index, off, len(data))
             time.sleep(self.gap)
 
     def recv(self, timeout):
-        """Next frame from the attached node itself, or None."""
+        """Next frame from the node we talk to, or None."""
         end = time.monotonic() + timeout
         while (left := end - time.monotonic()) > 0:
             try:
                 sender, header, body = self.rx.get(timeout=left)
             except queue.Empty:
                 return None
-            if sender == self.num:
+            if sender == self.target:
                 return header, body
         return None
 
@@ -370,63 +444,93 @@ class Node:
                 return f[1]
         return None
 
-    def status(self):
-        for _ in range(3):
+    def try_status(self, tries=None):
+        for _ in range(tries or (5 if self.remote else 3)):
             self.send(QUERY)
-            b = self.wait(STATUS, 4)
+            b = self.wait(STATUS, 30 if self.remote else 4)
             if b:
                 return parse_status(b)
-        sys.exit("no answer from the LoRa OTA module: does this node run an -ota build?")
+        return None
+
+    def status(self):
+        s = self.try_status()
+        if not s and self.remote:
+            sys.exit(f"no answer from !{self.target:08x}: out of range, or not an -ota build")
+        return s or sys.exit("no answer from the LoRa OTA module: does this node run an -ota build?")
 
 
 def cmd_status(a, node):
     print_status(node.status())
 
 
+def duration(seconds):
+    m = round(seconds / 60)
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min" if m else f"{seconds:.0f} s"
+
+
 def cmd_load(a, node):
     p = Package(a.package)
+    if node.remote:
+        node.hops = 0  # bulk frames never flood; the first status then also proves the target is in direct range
     s = node.status()
     print_status(s)
     if s["state"] in (3, 5) and s["sha8"] == p.output_sha256[:8]:
         print("this image is already staged")
         return
-    session = os.urandom(1)[0] or 1
-    start = struct.pack("<HHIHHB", BLOCK_SIZE, p.block_count, p.payload_length, len(p.manifest), 64, 45)
-    began, acked, first, silent = time.monotonic(), 0, None, 0
+    duty = round(a.duty * 10)
+    rekick, patience = 8, 45  # seconds of silence before another Start, and before giving up
+    if node.remote:
+        # The target asks for the next block only once the last one fits its airtime share, so silence is normal. A Start
+        # also keeps its session open, which it closes after 10 idle minutes.
+        per_block = block_airtime(node.lora, 32 * (len(p.levels) - 1)) / (duty / 1000)
+        rekick = min(max(60, 2 * per_block), 300)
+        patience = max(900, 4 * rekick)
+        print(f"at {a.duty:g}% airtime: about {duration(per_block)} a block, {duration(per_block * p.block_count)} in all")
+    session = random.randint(1, 255)
+    start = struct.pack("<HHIHHB", BLOCK_SIZE, p.block_count, p.payload_length, len(p.manifest), 64, duty)
+    began = heard = time.monotonic()
+    first, last_sent, silent = None, False, 0
     node.send(START, start, session)
     while True:
-        f = node.recv(8)
+        f = node.recv(rekick)
         if not f:
-            silent += 1
-            if silent > 5:
+            if time.monotonic() - heard > patience:
                 sys.exit("\nthe node stopped answering; run load again, it resumes")
-            node.send(START, start, session)
+            silent += 1
+            if last_sent and silent % 2:
+                node.send(QUERY)  # it may be complete, with only its last answers lost
+            else:
+                node.send(START, start, session)
             continue
-        silent = 0
+        heard, silent = time.monotonic(), 0
         (kind, sess, index, _, _), body = f
         if kind == STATUS:
             s = parse_status(body)
             if s["phase"] == 3 and s["sha8"] == p.output_sha256[:8]:
-                t = time.monotonic() - began
-                print(f"\nstaged {p.env} {p.version} in {t:.0f} s; `install` installs it")
+                print(f"\nstaged {p.env} {p.version} in {duration(heard - began)}; `install` installs it")
                 return
             continue
         if sess != session:
             continue
         if kind == ABORT:
             sys.exit(f"\nthe node refused the package: {REJECTS.get(node.status()['reject'], '?')}")
-        if kind == REQUEST and index == INDEX_MANIFEST:
+        if kind == DONE:
+            node.send(QUERY)  # its own Status follows, but may be lost
+        elif kind == REQUEST and index == INDEX_MANIFEST:
             node.send_unit(MANIFEST_F, session, index, p.manifest + p.signature)
         elif kind == REQUEST and index < p.block_count:
             if first is None:
-                first = index
+                first, began = index, heard
                 if first:
                     print(f"resuming at block {first}")
             node.send_unit(PROOF, session, index, merkle_proof(p.levels, index))
             node.send_unit(BLOCK, session, index, p.payload[index * BLOCK_SIZE : (index + 1) * BLOCK_SIZE])
+            last_sent = index == p.block_count - 1
         elif kind == ACK:
-            acked = max(acked, index + 1)
-            print(f"\r{acked}/{p.block_count} blocks", end="", flush=True)
+            eta = ""
+            if first is not None and index > first:
+                eta = f", {duration((heard - began) / (index - first) * (p.block_count - index - 1))} left"
+            print(f"\r{index + 1}/{p.block_count} blocks{eta}      ", end="", flush=True)
 
 
 def cmd_install(a, node):
@@ -438,15 +542,30 @@ def cmd_install(a, node):
     p = Package(a.package)
     if p.output_sha256[:8] != s["sha8"]:
         sys.exit("the staged image is not this package")
-    node.send(ACTIVATE, p.output_sha256)
-    b = node.wait(STATUS, 5)
-    if not b or parse_status(b)["phase"] != 5:
-        sys.exit("the node refused to install")
+    body = p.output_sha256
+    if a.key:
+        body += xeddsa_sign(read_key(a.key), signed_message(ACTIVATE_TAG + p.output_sha256))
+    node.send(ACTIVATE, body)
+    b = node.wait(STATUS, 60 if node.remote else 5)
+    if b and parse_status(b)["phase"] != 5:
+        hint = " (the attached node is not one of its admins: pass --key)" if node.remote and not a.key else ""
+        sys.exit("the node refused to install" + hint)
+    if not b and not node.remote:
+        sys.exit("no answer to the install command")
     print("installing: the node reboots in 3 s, checks the image and rewrites itself. Keep it powered for a minute.")
+    if node.remote:
+        time.sleep(60)
+        s = node.try_status(6)
+        if not s:
+            sys.exit("no answer after the install; ask again with status")
+        print_status(s)
+        if s["state"] != 5:
+            sys.exit("the staged image is NOT the running one")
 
 
 def cmd_seed(a, node):
     target = int(a.node.lstrip("!"), 16)
+    node.status()  # answers at all?
     node.send(SEED_TO, struct.pack("<IB", target, a.channel))
     while True:
         b = node.wait(SEED_REPORT, 3600)
@@ -469,6 +588,7 @@ def main():
         if node:
             c.add_argument("--port", help="serial port")
             c.add_argument("--host", help="node address, instead of a serial port")
+            c.add_argument("--dest", metavar="!ID", help="act on this node over LoRa, through the attached one")
             c.add_argument("--gap", type=float, default=10, help="pause between frames, ms (default 10)")
         return c
 
@@ -486,14 +606,20 @@ def main():
     c.add_argument("package")
     c.add_argument("--pubkey", help="check the signature against this base64 key")
     add("status", cmd_status, True)
-    add("load", cmd_load, True).add_argument("package")
-    add("install", cmd_install, True).add_argument("package")
+    c = add("load", cmd_load, True)
+    c.add_argument("package")
+    c.add_argument("--duty", type=float, default=3.5, help="airtime share with --dest, 0.5 to 4.5 %% (default 3.5)")
+    c = add("install", cmd_install, True)
+    c.add_argument("package")
+    c.add_argument("--key", help="sign the command: needed when the attached node is not an admin of --dest")
     c = add("seed", cmd_seed, True)
     c.add_argument("node", help="target node id, e.g. !a1b2c3d4")
     c.add_argument("--channel", type=int, default=0)
     a = ap.parse_args()
     if not a.node_cmd:
         return a.fn(a)
+    if a.cmd == "load" and not 0.5 <= a.duty <= 4.5:
+        sys.exit("--duty is 0.5 to 4.5 %, the range the node accepts")
     if not a.port and not a.host:
         sys.exit("pass --port or --host: with several nodes attached a guess could hit the wrong one")
     node = Node(a)
