@@ -6,6 +6,13 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ### Added
 
+- `platformio.local.ini` (gitignored, optional) carries private build settings, the way `userPrefs.local.jsonc` does for
+  userPrefs. `platformio.ini` pulls it in through `extra_configs`, and `bin/platformio-local.py` merges its
+  `[local]` (every env) and `[local:<env>]` build flags into the env's own. `-DNAME=VALUE` replaces an existing `-DNAME`,
+  and `-UNAME` removes one. Other options, such as `upload_port`, can be overridden in `[env:<name>]` sections there.
+  The build log shows `platformio.local.ini build flags: ...` when it applies. Format and examples are in
+  `platformio.local.ini.example`. Editing the file triggers a full rebuild, as an edit to `platformio.ini` does.
+
 - `bin/serial-reset-watch.py`: logs a node's serial console with PC timestamps and writes an event file for every reset,
   holding the console before it and the first two minutes after it. It catches the ESP32 ROM reset banner (with its
   reason), panics and backtraces, brownout, watchdogs, the firmware's own reboots, an uptime that went backwards, and long
