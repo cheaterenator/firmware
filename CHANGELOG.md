@@ -4,6 +4,21 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ## 2026-12-23
 
+### Changed
+
+- Merged upstream `develop` up to 069a8b4ca (72 commits since 24b3e7584). All fork changes are kept. Where both sides touched
+  the same code:
+  - Router: upstream now also answers a `want_ack` PKI message that does not decrypt with the key we hold (`NO_CHANNEL`).
+    The fork's rate limits still count only the `PKI_UNKNOWN_PUBKEY` answers.
+  - RoutingModule: remote admin packets addressed to us reach the client only through AdminModule (upstream). The sniffer
+    leaves them alone and still forwards transit traffic, admin included.
+  - NodeInfo: the reply window starts only once a reply packet exists (upstream), next to the fork's configurable window and
+    its fallback for unanswered requests.
+  - device-ui stays pinned to the fork (`fwplus`). Upstream's bump to 71ec6f5 (screen unlock while blank, LVGL 9.6 warnings)
+    is not in it yet.
+  - Tests: three new upstream cases follow the fork's behavior (60 s gate for NodeInfo requests to us, no precision cap on
+    public channels, no DMs to MQTT). `test_mqtt` compiles again; two calls had been missing an argument since 2026-10-14.
+
 ### Added
 
 - `platformio.local.ini` (gitignored, optional) carries private build settings, the way `userPrefs.local.jsonc` does for

@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cctype>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <memory>
@@ -18,6 +19,20 @@
 // YAML below (emit_yaml / loadConfig / readGPIOFromYaml) is likewise guarded.
 #include "yaml-cpp/yaml.h"
 #endif
+
+// On Windows /etc resolves to C:\etc, which any user can create, so the Linux config root maps to
+// the ProgramData directory that the MSI locks down.
+inline std::string hostConfigPath(const std::string &path)
+{
+#ifdef _WIN32
+    const std::string linuxRoot = "/etc/meshtasticd/";
+    if (path.rfind(linuxRoot, 0) == 0) {
+        const char *programData = std::getenv("ProgramData");
+        return std::string(programData ? programData : "C:\\ProgramData") + "\\Meshtastic\\" + path.substr(linuxRoot.size());
+    }
+#endif
+    return path;
+}
 
 extern struct portduino_status_struct {
     bool LoRa_in_error = false;
@@ -154,6 +169,13 @@ bool nodeNumberFromYaml(const YAML::Node &node, uint32_t &out);
 bool portduinoPathIsVolatile(const std::string &path);
 // True when -d/--fsdir named the VFS directory, which then wins over General.DataDirectory.
 bool portduinoFsDirFromCommandLine();
+#endif
+
+#if !defined(_WIN32) && !defined(ARCH_PORTDUINO_WASM)
+/// Route SIGTERM (systemctl stop) into the normal shutdown path; a second SIGTERM kills outright.
+void installTerminationHandler();
+/// True once, on the first poll after a SIGTERM arrived.
+bool takeTerminationRequest();
 #endif
 // A command that outlives its limit is killed, along with anything it started, so a hung script
 // stalls the main loop for at most this long.
@@ -332,11 +354,12 @@ extern struct portduino_config_struct {
 
     // Webserver
     std::string webserver_root_path = "";
-    std::string webserver_ssl_key_path = "/etc/meshtasticd/ssl/private_key.pem";
-    std::string webserver_ssl_cert_path = "/etc/meshtasticd/ssl/certificate.pem";
+    std::string webserver_ssl_key_path = hostConfigPath("/etc/meshtasticd/ssl/private_key.pem");
+    std::string webserver_ssl_cert_path = hostConfigPath("/etc/meshtasticd/ssl/certificate.pem");
     int webserverport = -1;
     int webserver_http_port = -1;
     bool webserver_http_bind_all = false;
+    std::string webserver_hostname = ""; // a name the web API answers to besides this host's own, e.g. a reverse proxy's
 
     // Bluetooth (BLE peripheral via BlueZ; Linux only, and only when built with
     // sdbus-c++)
@@ -369,7 +392,7 @@ extern struct portduino_config_struct {
     std::string mac_address_source = "";
     int api_port = -1;
     std::string config_directory = "";
-    std::string available_directory = "/etc/meshtasticd/available.d/";
+    std::string available_directory = hostConfigPath("/etc/meshtasticd/available.d/");
     // Where the node keeps its state (the portduino VFS: prefs, node database, keys). Empty keeps the
     // framework's choice, $HOME/.portduino/default; -d/--fsdir on the command line wins over both.
     std::string data_directory = "";
@@ -782,6 +805,8 @@ extern struct portduino_config_struct {
                 out << YAML::Key << "HTTPPort" << YAML::Value << webserver_http_port;
             if (webserver_http_bind_all)
                 out << YAML::Key << "HTTPBindAll" << YAML::Value << true;
+            if (webserver_hostname != "")
+                out << YAML::Key << "Hostname" << YAML::Value << webserver_hostname;
             out << YAML::EndMap; // Webserver
         }
 

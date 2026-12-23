@@ -153,14 +153,25 @@ void AirQualityTelemetryModule::i2cScanFinished(ScanI2C *i2cScanner)
 #endif
 }
 
+uint32_t AirQualityTelemetryModule::msUntilNextSend()
+{
+    const uint32_t intervalMs = Default::getConfiguredOrDefaultMsScaled(
+        moduleConfig.telemetry.air_quality_interval, default_telemetry_broadcast_interval_secs, numOnlineNodes);
+    const uint32_t lastTelemetry =
+        transmitHistory ? transmitHistory->getLastSentToMeshMillis(TX_HISTORY_KEY_AIR_QUALITY_TELEMETRY) : 0;
+    return lastTelemetry ? Throttle::remainingMs(lastTelemetry, intervalMs) : 0;
+}
+
 int32_t AirQualityTelemetryModule::runOnce()
 {
     if (sleepOnNextExecution == true) {
         if (shouldDeferDeepSleep())
             return PREFLIGHT_SLEEP_RETRY_MS;
-        sleepOnNextExecution = false;
         uint32_t nightyNightMs = Default::getConfiguredOrDefaultMs(moduleConfig.telemetry.air_quality_interval,
                                                                    default_telemetry_broadcast_interval_secs);
+        if (!readyForSharedSleep(nightyNightMs, nightyNightMs))
+            return PREFLIGHT_SLEEP_RETRY_MS;
+        sleepOnNextExecution = false;
         LOG_DEBUG("Sleep %ims until next send", nightyNightMs);
         doDeepSleep(nightyNightMs, true, false);
     }
@@ -195,6 +206,8 @@ int32_t AirQualityTelemetryModule::runOnce()
 
         // it's possible to have this module enabled, only for displaying values on the screen.
         // therefore, we should only enable the sensor loop if measurement is also enabled
+        if (result != UINT32_MAX && isPowerSavingSensor())
+            registerForSharedSleep();
         return result == UINT32_MAX ? disable() : setStartDelay();
     } else {
         // if we somehow got to a second run of this module with measurement disabled, then just wait forever
@@ -374,16 +387,20 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     // === Collect sensor readings as label strings (no icons) ===
     std::vector<String> entries;
 
+    // Units only where there is room: on a 128px screen "PM2.5: 27ug/m3" is wider than a column.
+    const bool roomy = graphics::currentResolution == graphics::ScreenResolution::High;
+    const String ug = roomy ? "ug/m3" : "";
+
     if (m.has_pm10_standard)
-        entries.push_back("PM1: " + String(m.pm10_standard) + "ug/m3");
+        entries.push_back("PM1: " + String(m.pm10_standard) + ug);
     if (m.has_pm25_standard)
-        entries.push_back("PM2.5: " + String(m.pm25_standard) + "ug/m3");
+        entries.push_back("PM2.5: " + String(m.pm25_standard) + ug);
     if (m.has_pm100_standard)
-        entries.push_back("PM10: " + String(m.pm100_standard) + "ug/m3");
+        entries.push_back("PM10: " + String(m.pm100_standard) + ug);
     if (m.has_co2)
-        entries.push_back("CO2: " + String(m.co2) + "ppm");
+        entries.push_back("CO2: " + String(m.co2) + (roomy ? "ppm" : ""));
     if (m.has_form_formaldehyde)
-        entries.push_back("HCHO: " + String(m.form_formaldehyde) + "ppb");
+        entries.push_back("HCHO: " + String(m.form_formaldehyde) + (roomy ? "ppb" : ""));
     if (m.has_pm_voc_idx) {
         const uint16_t voc = airquality::indexFromFloat(m.pm_voc_idx);
         String vocStr = "VOC: " + String(voc);
@@ -418,8 +435,9 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     String leftStr = String(sender) + " (" + agoStr + ")";
     display->drawString(x, currentY, leftStr); // Left side: who and when
 
-    // === Show first available metric on top-right of first line ===
-    if (!entries.empty()) {
+    // === Show first available metric on top-right of first line, if it clears the sender ===
+    const int gap = 4;
+    if (!entries.empty() && display->getStringWidth(leftStr) + gap + display->getStringWidth(entries.front()) <= SCREEN_WIDTH) {
         String valueStr = entries.front();
         int rightX = SCREEN_WIDTH - display->getStringWidth(valueStr);
         display->drawString(rightX, currentY, valueStr);
@@ -429,17 +447,17 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
     // === Advance to next line for remaining telemetry entries ===
     currentY += rowHeight;
 
-    // === Draw remaining entries in 2-column format (left and right) ===
-    for (size_t i = 0; i < entries.size(); i += 2) {
-        // Left column
+    // === Draw remaining entries two to a row, or one to a row when a pair would overlap ===
+    for (size_t i = 0; i < entries.size();) {
         display->drawString(x, currentY, entries[i]);
-
-        // Right column if it exists
-        if (i + 1 < entries.size()) {
-            int rightX = SCREEN_WIDTH / 2;
+        const int rightX = SCREEN_WIDTH / 2;
+        if (i + 1 < entries.size() && display->getStringWidth(entries[i]) + gap <= rightX &&
+            rightX + display->getStringWidth(entries[i + 1]) <= SCREEN_WIDTH) {
             display->drawString(rightX, currentY, entries[i + 1]);
+            i += 2;
+        } else {
+            i += 1;
         }
-
         currentY += rowHeight;
     }
     graphics::drawCommonFooter(display, x, y);
@@ -449,6 +467,11 @@ void AirQualityTelemetryModule::drawFrame(OLEDDisplay *display, OLEDDisplayUiSta
 bool AirQualityTelemetryModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshtastic_Telemetry *t)
 {
     if (t->which_variant == meshtastic_Telemetry_air_quality_metrics_tag) {
+        // A request sets the variant with no fields: it is not a reading, so it must not replace the stored measurement.
+        // ProtobufModule zeroes the struct before decoding, so an empty one compares equal to init_zero.
+        static const meshtastic_AirQualityMetrics empty = meshtastic_AirQualityMetrics_init_zero;
+        if (memcmp(&t->variant.air_quality_metrics, &empty, sizeof(empty)) == 0)
+            return false;
 #if defined(DEBUG_PORT) && !defined(DEBUG_MUTE)
         const char *sender = getSenderShortName(mp);
 
