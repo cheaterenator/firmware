@@ -83,3 +83,6 @@ userPrefs.local.*.jsonc
 
 # Temporary protobufs/ copy made by bin/regen-protos.sh
 .regen-protos.*/
+
+# bin/serial-reset-watch.py output
+serial-watch/

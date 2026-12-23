@@ -2,6 +2,20 @@
 
 Fork-specific changes on top of upstream Meshtastic. Upstream release notes live in `debian/changelog`.
 
+## 2026-12-23
+
+### Added
+
+- `bin/serial-reset-watch.py`: logs a node's serial console with PC timestamps and writes an event file for every reset,
+  holding the console before it and the first two minutes after it. It catches the ESP32 ROM reset banner (with its
+  reason), panics and backtraces, brownout, watchdogs, the firmware's own reboots, an uptime that went backwards, and long
+  silence. It also notes radio bus recovery and the PC losing the port. DTR and RTS stay deasserted, so opening the port
+  does not reset an auto-reset board. Run it with PlatformIO's Python, e.g.
+  `~/.platformio/penv/Scripts/python.exe bin/serial-reset-watch.py COM93`. Output goes to `serial-watch/` (ignored by
+  git). It was written while chasing the heltec-v2_1 `power-on (1)` resets. A pulse on the EN pin from the USB-UART logs
+  that same reason. The likely trigger was an Android emulator on the same PC whose USB filter drivers reset USB devices:
+  the node has run 3 days without a reset since.
+
 ## 2026-12-19
 
 ### Fixed
