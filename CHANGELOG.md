@@ -16,8 +16,15 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 - An attached client can act as the seeder: its frames get the same signature and merkle checks as frames off the air,
   and the answers go to the client only, never on air. On a managed node (`security.is_managed`) a local client cannot
   start an install or a relay.
-- Checked on hardware so far: the QSPI flash answers (2048 KB), status over USB, refusal of a package signed by an unknown
-  key. Not yet: writing an image to QSPI, the boot installer, transfer over LoRa.
+- Checked on a Xiao nRF52840 kit: a full 450 KB package loaded over USB in about 6 minutes, an interrupted load resumed
+  where it stopped, and the image installed at boot; the node was back 36 s later on the new version. The Seeed bootloader
+  accepts it. A package signed by a key that is not an admin key is refused. Not checked yet: transfer over LoRa, and a
+  power cut during the install.
+
+### Fixed (branch `lora-ota-qspi`)
+
+- The Xiao's QSPI flash was found on the first boot only: once the firmware had put it into deep power-down, it could not
+  be woken again. It is now woken over GPIO before the QSPI peripheral starts.
 
 ### Changed
 
