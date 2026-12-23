@@ -14,8 +14,8 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
     leaves them alone and still forwards transit traffic, admin included.
   - NodeInfo: the reply window starts only once a reply packet exists (upstream), next to the fork's configurable window and
     its fallback for unanswered requests.
-  - device-ui stays pinned to the fork (`fwplus`). Upstream's bump to 71ec6f5 (screen unlock while blank, LVGL 9.6 warnings)
-    is not in it yet.
+  - device-ui stays pinned to the fork (`fwplus`), which now includes upstream's 71ec6f5: the screen unlocks after a wake
+    from blank on every board, LVGL 9.6 warnings are fixed, and the ESP32-P4 frame callback stays in IRAM.
   - Tests: three new upstream cases follow the fork's behavior (60 s gate for NodeInfo requests to us, no precision cap on
     public channels, no DMs to MQTT). `test_mqtt` compiles again; two calls had been missing an argument since 2026-10-14.
 
