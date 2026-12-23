@@ -19,6 +19,7 @@ static constexpr uint32_t TCP_IDLE_TIMEOUT_MS = 15 * 60 * 1000UL;
 
 #ifdef ARCH_ESP32
 // lwIP and the Wi-Fi driver buffer from this heap too; a session that starves them leaves Wi-Fi deaf until TCP gives up.
+// Measured with getFreeByteHeap(): getFreeHeap() on classic ESP32 counts IRAM lwIP cannot use.
 #ifndef API_CONNECTION_HEAP_HEADROOM
 #define API_CONNECTION_HEAP_HEADROOM (16 * 1024)
 #endif
@@ -142,7 +143,7 @@ template <typename T> void ServerAPI<T>::updateLogQueue()
         return;
 
 #ifdef ARCH_ESP32
-    const uint32_t freeHeap = memGet.getFreeHeap();
+    const uint32_t freeHeap = memGet.getFreeByteHeap();
     if (freeHeap < API_LOG_QUEUE_SIZE + API_CONNECTION_HEAP_HEADROOM) {
         LOG_WARN("Low heap for TCP debug log (%u free, %u needed), not sending it", (unsigned)freeHeap,
                  (unsigned)(API_LOG_QUEUE_SIZE + API_CONNECTION_HEAP_HEADROOM));
@@ -231,7 +232,7 @@ template <class T, class U> int32_t APIServerPort<T, U>::runOnce()
         }
 
 #ifdef ARCH_ESP32
-        const uint32_t freeHeap = memGet.getFreeHeap();
+        const uint32_t freeHeap = memGet.getFreeByteHeap();
         if (freeHeap < sizeof(T) + API_CONNECTION_HEAP_HEADROOM) {
             LOG_WARN("Low heap for API connection (%u free, %u needed), dropping client", (unsigned)freeHeap,
                      (unsigned)(sizeof(T) + API_CONNECTION_HEAP_HEADROOM));

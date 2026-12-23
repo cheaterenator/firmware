@@ -1,0 +1,23 @@
+; Private PlatformIO overrides (fork). Copy to platformio.local.ini - that name is gitignored and never published.
+; Merged into every build by bin/platformio-local.py; the build log prints "platformio.local.ini build flags: ...".
+;
+; Build flags go in [local] (every env) and [local:<env>] (one env, applied after [local]):
+;   -DNAME / -DNAME=VALUE   replaces any -DNAME the env already has
+;   -UNAME                  removes -DNAME from the env's flags
+;   anything else           appended
+; Do not set build_flags in an [env:...] section here: that replaces the env's whole flag list.
+; Other options there are plain overrides, e.g. a fixed upload port for one board.
+
+[local]
+build_flags =
+  ; -UMESHTASTIC_EXCLUDE_AUTO_REBOOT                ; build the AutoReboot module (platformio.ini excludes it)
+  ; -DAUTO_REBOOT_INTERVAL_SECS=604800              ; reboot every 7 days
+  ; -DMESHTASTIC_EXCLUDE_REMOTEHARDWARE=0
+
+; [local:heltec-v2_1-eco]
+; build_flags =
+;   -DPACKETHISTORY_MAX=64
+
+; [env:heltec-v2_1-eco]
+; upload_port = COM93
+; monitor_port = COM93

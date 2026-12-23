@@ -104,5 +104,8 @@ class RF95Interface : public RadioLibInterface
     bool recoverChipStateLoss() override { return reinitChip() && programModemParams() == RADIOLIB_ERR_NONE; }
 
     void logChipProbe() override;
+
+    /** One VERSION read: false when nothing drives MISO, which no RadioLib call notices with SPI paranoid mode off */
+    bool chipAnswers();
 };
 #endif

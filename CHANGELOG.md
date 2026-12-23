@@ -1,0 +1,76 @@
+# Changelog (cheaterenator/firmware fork)
+
+Fork-specific changes on top of upstream Meshtastic. Upstream release notes live in `debian/changelog`.
+
+## 2026-12-23
+
+### Changed
+
+- Merged upstream `develop` up to 069a8b4ca (72 commits since 24b3e7584). All fork changes are kept. Where both sides touched
+  the same code:
+  - Router: upstream now also answers a `want_ack` PKI message that does not decrypt with the key we hold (`NO_CHANNEL`).
+    The fork's rate limits still count only the `PKI_UNKNOWN_PUBKEY` answers.
+  - RoutingModule: remote admin packets addressed to us reach the client only through AdminModule (upstream). The sniffer
+    leaves them alone and still forwards transit traffic, admin included.
+  - NodeInfo: the reply window starts only once a reply packet exists (upstream), next to the fork's configurable window and
+    its fallback for unanswered requests.
+  - device-ui stays pinned to the fork (`fwplus`), which now includes upstream's 71ec6f5: the screen unlocks after a wake
+    from blank on every board, LVGL 9.6 warnings are fixed, and the ESP32-P4 frame callback stays in IRAM.
+  - Tests: three new upstream cases follow the fork's behavior (60 s gate for NodeInfo requests to us, no precision cap on
+    public channels, no DMs to MQTT). `test_mqtt` compiles again; two calls had been missing an argument since 2026-10-14.
+
+### Added
+
+- `platformio.local.ini` (gitignored, optional) carries private build settings, the way `userPrefs.local.jsonc` does for
+  userPrefs. `platformio.ini` pulls it in through `extra_configs`, and `bin/platformio-local.py` merges its
+  `[local]` (every env) and `[local:<env>]` build flags into the env's own. `-DNAME=VALUE` replaces an existing `-DNAME`,
+  and `-UNAME` removes one. Other options, such as `upload_port`, can be overridden in `[env:<name>]` sections there.
+  The build log shows `platformio.local.ini build flags: ...` when it applies. Format and examples are in
+  `platformio.local.ini.example`. Editing the file triggers a full rebuild, as an edit to `platformio.ini` does.
+
+- `bin/serial-reset-watch.py`: logs a node's serial console with PC timestamps and writes an event file for every reset,
+  holding the console before it and the first two minutes after it. It catches the ESP32 ROM reset banner (with its
+  reason), panics and backtraces, brownout, watchdogs, the firmware's own reboots, an uptime that went backwards, and long
+  silence. It also notes radio bus recovery and the PC losing the port. DTR and RTS stay deasserted, so opening the port
+  does not reset an auto-reset board. Run it with PlatformIO's Python, e.g.
+  `~/.platformio/penv/Scripts/python.exe bin/serial-reset-watch.py COM93`. Output goes to `serial-watch/` (ignored by
+  git). It was written while chasing the heltec-v2_1 `power-on (1)` resets. A pulse on the EN pin from the USB-UART logs
+  that same reason. The likely trigger was an Android emulator on the same PC whose USB filter drivers reset USB devices:
+  the node has run 3 days without a reset since.
+
+## 2026-12-19
+
+### Fixed
+
+- SX127x (RF95) radios whose SPI bus dies no longer get stuck receiving garbage until a reboot. Since upstream #12334 turned
+  RadioLib's paranoid SPI mode off, no write is read back. On a heltec-v2_1 whose VSPI lost its clock, every read came back
+  as 0xFF: the IRQ register showed RX_DONE plus a CRC error, and each fake frame was logged as 1271 ms of airtime (channel
+  utilization 2400%). The re-arm after each one still reported success, so the bus restart recovery never ran.
+  `RF95Interface::startReceive()` now reads the VERSION register after arming RX. A reading of 0x00 or 0xFF goes down the
+  chip-state-loss recovery path, which restarts the bus.
+
+### Added
+
+- Shared `[esp32_eco]` build flags in `variants/esp32/esp32.ini` for classic ESP32 boards without PSRAM: 70 nodes, no environment
+  DB, MQTT proxy pool 4 slots (about 11 KB back, plus whatever the env's own dedup history setting saves).
+- `-eco` envs built on it: `tlora-v2-1-1_6-eco` (also no GPS driver), `nano-g1-eco`, `tbeam0_7-eco` and `heltec-v2_0-eco`
+  (GPS kept). All four use a 100-record dedup history (-3.3 KB). `heltec-v2_1-eco` now uses the shared flags too and keeps its
+  48-record history.
+
+## 2026-12-18
+
+### Fixed
+
+- TCP API heap guards (client admission, debug log queue) and the NodeDB `isFull()`/`isHalfEmpty()` low-memory checks now use
+  the new `MemGet::getFreeByteHeap()`. On classic ESP32 `getFreeHeap()` also counts ~40 KB of IRAM that only takes 32-bit
+  accesses. The guards therefore passed while lwIP had no buffers left, and a TCP client stalled after `want_config` with
+  `NetworkClient write() errno 11`. Other targets are unchanged.
+
+### Added
+
+- `heltec-v2_1-eco` env: 70 nodes, no environment DB, no GPS driver, MQTT proxy pool 4 slots, dedup history 48 records.
+
+- `tbeam-psram` env (T-Beam v1.x with the on-module PSRAM enabled). Without PSRAM, `tbeam` has about 44 KB of byte-addressable
+  heap left before NimBLE starts and about 3 KB after it. Any client (BLE or USB) asking for config then runs out of memory
+  and the node aborts and reboots. With PSRAM the same T-Beam v1.1 has 143 KB free at the end of setup and 104 KB after three
+  back-to-back full config downloads (58 nodes). `tbeam` stays as is for v0.7 boards, which have no PSRAM.

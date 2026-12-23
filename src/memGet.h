@@ -8,6 +8,10 @@ class MemGet
 {
   public:
     uint32_t getFreeHeap();
+    // Free heap that byte-addressed allocations (buffers, lwIP, new) can use. On classic ESP32
+    // getFreeHeap() also counts ~40 KB of IRAM that only takes 32-bit accesses, so a guard built on
+    // it passes with the usable heap already gone; elsewhere the two are the same.
+    uint32_t getFreeByteHeap();
     uint32_t getHeapSize();
     // Lowest free heap seen since boot, or 0 where the platform can't report it
     uint32_t getMinFreeHeap();

@@ -37,6 +37,10 @@ static uint32_t sbrkHeadroom()
 
 MemGet memGet;
 
+#ifdef ARCH_ESP32
+#include <esp_heap_caps.h>
+#endif
+
 #ifdef ARCH_NRF52
 #include <unistd.h> // sbrk
 
@@ -98,6 +102,20 @@ uint32_t MemGet::getFreeHeap()
 #else
     // this platform does not have heap management function implemented
     return UINT32_MAX;
+#endif
+}
+
+/**
+ * Returns the free heap that byte-addressed allocations can use, in bytes.
+ * @return uint32_t Free internal 8-bit-capable heap on ESP32, getFreeHeap() elsewhere.
+ */
+uint32_t MemGet::getFreeByteHeap()
+{
+#ifdef ARCH_ESP32
+    // Internal only: lwIP and DMA buffers can't live in PSRAM, so PSRAM free space is no headroom for them
+    return heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+#else
+    return getFreeHeap();
 #endif
 }
 

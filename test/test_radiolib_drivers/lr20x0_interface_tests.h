@@ -17,6 +17,9 @@
 // run 1625 kHz; the LR2021 and LR11x0 take at most 812.5 there. Let through, begin() rejects the bandwidth, and an
 // LR1121 (T3S3) that reported that init as a success boot-looped on a divide by zero in getTimeOnAir(). These tests
 // fail if the check is dropped, or if its boundary also refuses 812.5 kHz, which would cost every non-Turbo preset.
+//
+// Leaving RX with standby must empty the RX FIFO: it appends, so what a cut-off frame left there is read out
+// as the start of the next frame, which then fails to decode.
 
 #include "RecordingHal.h"
 #include "TestUtil.h"
@@ -69,6 +72,7 @@ class TestLr2021Interface : public LR2021Interface
     using LR20x0Interface<LR2021>::applyRegulator;
     using LR20x0Interface<LR2021>::isChannelActive;
     using LR20x0Interface<LR2021>::launchTransmit;
+    using LR20x0Interface<LR2021>::startReceive;
 
     // The plain chip command: setStandbyXOSC() would also latch XOSC standby into the suite's shared driver.
     int16_t chipStandby(uint8_t mode) { return lora.standby(mode); }
@@ -252,6 +256,33 @@ static void test_lr20x0_wideLora_custom1625kHz_clampsBandwidth()
     TEST_ASSERT_EQUAL_FLOAT(812.5f, bwCodeToKHz(cfg.bandwidth));
 }
 
+// Re-arming a running RX clears the FIFO between the standby that stops it and the SetRx that restarts it.
+static void test_lr20x0_startReceive_clears_a_cut_off_frame_from_the_rx_fifo()
+{
+    RecordingHal &hal = freshHal();
+    auto &iface = lr20x0Interface(hal);
+    iface.startReceive();
+    hal.transactions.clear();
+    iface.startReceive();
+
+    const auto lastIndexOf = [&hal](uint16_t opcode) {
+        const std::vector<uint8_t> op = op16(opcode);
+        int last = -1;
+        for (size_t i = 0; i < hal.transactions.size(); i++) {
+            const auto &t = hal.transactions[i];
+            if (t.size() >= 2 && t[0] == op[0] && t[1] == op[1])
+                last = (int)i;
+        }
+        return last;
+    };
+    const int standby = lastIndexOf(RADIOLIB_LR2021_CMD_SET_STANDBY);
+    const int clear = lastIndexOf(RADIOLIB_LR2021_CMD_CLEAR_RX_FIFO);
+    const int setRx = lastIndexOf(RADIOLIB_LR2021_CMD_SET_RX);
+    TEST_ASSERT_GREATER_OR_EQUAL_INT_MESSAGE(0, standby, "no standby before the re-arm");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(standby, clear, "RX FIFO not cleared after the standby");
+    TEST_ASSERT_GREATER_THAN_INT_MESSAGE(clear, setRx, "RX FIFO cleared after RX was re-armed");
+}
+
 static void runLr20x0InterfaceTests()
 {
     RUN_TEST(test_lr20x0_isChannelActive_starts_a_cad_the_chip_accepts);
@@ -264,4 +295,5 @@ static void runLr20x0InterfaceTests()
     RUN_TEST(test_lr20x0_wideLora_turboPreset_clampsToRegionDefault);
     RUN_TEST(test_lr20x0_wideLora_812kHzPreset_staysValid);
     RUN_TEST(test_lr20x0_wideLora_custom1625kHz_clampsBandwidth);
+    RUN_TEST(test_lr20x0_startReceive_clears_a_cut_off_frame_from_the_rx_fifo);
 }

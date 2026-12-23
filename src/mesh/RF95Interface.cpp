@@ -229,6 +229,12 @@ void RF95Interface::logChipProbe()
               module.SPIreadRegister(RADIOLIB_SX127X_REG_OP_MODE));
 }
 
+bool RF95Interface::chipAnswers()
+{
+    const uint8_t version = module.SPIreadRegister(RADIOLIB_SX127X_REG_VERSION);
+    return version != 0x00 && version != 0xFF;
+}
+
 void RF95Interface::clearRadioIsr()
 {
     lora->clearDio0Action();
@@ -379,6 +385,11 @@ void RF95Interface::startReceive()
     int16_t err = trySetStandby();
     if (err == RADIOLIB_ERR_NONE)
         err = lora->startReceive();
+    // Without paranoid mode the writes above are never read back, so a bus that lost its clock "succeeds" here. Its
+    // all-ones IRQ register then reads as an endless RX_DONE + CRC error - each logged as 1.3 s of airtime - and the
+    // re-arm after every one lands back here: this is where that loop has to break into recovery.
+    if (err == RADIOLIB_ERR_NONE && !chipAnswers())
+        err = RADIOLIB_ERR_CHIP_NOT_FOUND;
 
     if (err != RADIOLIB_ERR_NONE) {
         LOG_ERROR("RF95 startReceive %s%d", radioLibErr, err);

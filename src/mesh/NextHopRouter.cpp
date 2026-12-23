@@ -210,8 +210,8 @@ void NextHopRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtast
 {
     NodeNum ourNodeNum = getNodeNum();
     uint8_t ourRelayID = nodeDB->getLastByteOfNodeNum(ourNodeNum);
-    bool isAckorReply = (p->which_payload_variant == meshtastic_MeshPacket_decoded_tag) &&
-                        (p->decoded.request_id != 0 || p->decoded.reply_id != 0);
+    // Only request_id names the packet being answered; reply_id is chat threading
+    bool isAckorReply = (p->which_payload_variant == meshtastic_MeshPacket_decoded_tag) && p->decoded.request_id != 0;
     if (isAckorReply) {
         // Update next-hop for the original transmitter of this successful transmission to the relay node, but ONLY if "from"
         // is not 0 (means implicit ACK) and original packet was also relayed by this node, or we sent it directly to the
@@ -253,11 +253,8 @@ void NextHopRouter::sniffReceived(const meshtastic_MeshPacket *p, const meshtast
                 }
             }
         }
-        if (!isToUs(p)) {
-            Router::cancelSending(p->to, p->decoded.request_id); // cancel rebroadcast for this DM
-            // stop retransmission for the original packet
-            stopRetransmission(p->to, p->decoded.request_id); // for original packet, from = to and id = request_id
-        }
+        if (!isToUs(p))
+            cancelRelayAnsweredBy(p);
     }
 
     perhapsRebroadcast(p);
@@ -371,6 +368,12 @@ std::optional<uint8_t> NextHopRouter::getNextHop(NodeNum to, uint8_t relay_node)
             LOG_INFO("Next hop 0x%x for 0x%08x stale (age/fails); flood and clear", node->next_hop, to);
             node->next_hop = NO_NEXT_HOP_PREFERENCE; // clear persisted route
             clearRouteHealth(to);                    // clear RAM health
+#if HAS_TRAFFIC_MANAGEMENT
+            // The TMM cache mirrors this hop. Left there, the fallback below would hand it straight
+            // back on the next lookup, with no health record left to age it.
+            if (trafficManagementModule)
+                trafficManagementModule->clearNextHop(to);
+#endif
             return std::nullopt;
         }
 
@@ -435,6 +438,25 @@ bool NextHopRouter::stopRetransmission(NodeNum from, PacketId id)
 {
     auto key = GlobalPacketId(from, id);
     return stopRetransmission(key);
+}
+
+void NextHopRouter::cancelRelayAnsweredBy(const meshtastic_MeshPacket *reply)
+{
+    // Unauthenticated: a relay cannot check Routing.ack_proof (see AckProof.h), so anyone holding the channel key can
+    // forge this. Requiring the original's recipient as sender holds a forgery to what a genuine reply could do.
+    const NodeNum origFrom = reply->to, answeredBy = reply->from;
+    const PacketId origId = reply->decoded.request_id;
+    if (answeredBy == 0 || isBroadcast(answeredBy))
+        return;
+
+    PendingPacket *retry = findPendingPacket(origFrom, origId);
+    if (retry && retry->packet->to == answeredBy)
+        stopRetransmission(origFrom, origId);
+
+    if (iface && iface->cancelSendingTo(origFrom, origId, answeredBy)) {
+        LOG_DEBUG("Answered elsewhere, cancel rebroadcast of 0x%08x", origId);
+        removeRelayer(nodeDB->getLastByteOfNodeNum(getNodeNum()), origId, origFrom);
+    }
 }
 
 bool NextHopRouter::roleAllowsCancelingFromTxQueue(const meshtastic_MeshPacket *p)
