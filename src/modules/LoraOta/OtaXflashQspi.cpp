@@ -10,6 +10,7 @@
 #ifndef NRFX_QSPI_DEFAULT_CONFIG_IRQ_PRIORITY
 #define NRFX_QSPI_DEFAULT_CONFIG_IRQ_PRIORITY 6
 #endif
+#include <nrf_gpio.h>
 #include <nrfx_qspi.h>
 
 #ifndef LORA_OTA_QSPI_SCK
@@ -48,6 +49,36 @@ void spin(uint32_t n)
     }
 }
 
+// Release from deep power-down over plain GPIO, before the QSPI peripheral starts: ACTIVATE polls the status register, a
+// sleeping chip leaves that line high (busy), and nrfx_qspi_init() times out before any instruction can be sent.
+// Harmless to a chip that is awake. Leaves CSN driven high, which the chip needs while the peripheral is off.
+void wake()
+{
+    nrf_gpio_pin_set(LORA_OTA_QSPI_CSN);
+    nrf_gpio_cfg_output(LORA_OTA_QSPI_CSN);
+    for (uint32_t pin : {LORA_OTA_QSPI_SCK, LORA_OTA_QSPI_IO0, LORA_OTA_QSPI_IO2, LORA_OTA_QSPI_IO3}) {
+        nrf_gpio_pin_write(pin, pin == LORA_OTA_QSPI_IO2 || pin == LORA_OTA_QSPI_IO3); // WP#, HOLD# inactive
+        nrf_gpio_cfg_output(pin);
+    }
+    spin(16);
+    nrf_gpio_pin_clear(LORA_OTA_QSPI_CSN);
+    for (int bit = 7; bit >= 0; bit--) { // SPI mode 0, MSB first
+        nrf_gpio_pin_write(LORA_OTA_QSPI_IO0, (CMD_RELEASE_DPD >> bit) & 1);
+        spin(4);
+        nrf_gpio_pin_set(LORA_OTA_QSPI_SCK);
+        spin(4);
+        nrf_gpio_pin_clear(LORA_OTA_QSPI_SCK);
+    }
+    nrf_gpio_pin_set(LORA_OTA_QSPI_CSN);
+    spin(4000); // tRES1 (P25Q16H: 8 us), with a wide margin and no timer needed this early in boot
+}
+
+void stop()
+{
+    nrfx_qspi_uninit();
+    *(volatile uint32_t *)0x40029054 = 1; // nRF52840 anomaly 122: QSPI keeps drawing current once disabled
+}
+
 bool waitIdle()
 {
     auto c = cinstr(CMD_RDSR, NRF_QSPI_CINSTR_LEN_2B);
@@ -69,11 +100,11 @@ bool begin()
     nrfx_qspi_config_t cfg = NRFX_QSPI_DEFAULT_CONFIG(LORA_OTA_QSPI_SCK, LORA_OTA_QSPI_CSN, LORA_OTA_QSPI_IO0, LORA_OTA_QSPI_IO1,
                                                       LORA_OTA_QSPI_IO2, LORA_OTA_QSPI_IO3);
     cfg.phy_if.sck_freq = NRF_QSPI_FREQ_DIV4; // 8 MHz
-    if (nrfx_qspi_init(&cfg, nullptr, nullptr) != NRFX_SUCCESS)
+    wake();
+    if (nrfx_qspi_init(&cfg, nullptr, nullptr) != NRFX_SUCCESS) {
+        stop(); // else the driver stays "initialized" and every later attempt fails
         return false;
-    auto release = cinstr(CMD_RELEASE_DPD, NRF_QSPI_CINSTR_LEN_1B);
-    nrfx_qspi_cinstr_xfer(&release, nullptr, nullptr);
-    spin(4000); // tRES1 (P25Q16H: 8 us), with a wide margin and no timer needed this early in boot
+    }
     active = true;
     if (!chipSize) {
         uint8_t id[3] = {0};
@@ -94,7 +125,7 @@ void sleep()
         return;
     auto dpd = cinstr(CMD_DPD, NRF_QSPI_CINSTR_LEN_1B);
     nrfx_qspi_cinstr_xfer(&dpd, nullptr, nullptr);
-    nrfx_qspi_uninit();
+    stop();
     active = false;
 }
 
