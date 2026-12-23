@@ -14,7 +14,9 @@
 //   - any page erased when the hash, the payload bytes or the vector table are wrong (first pass skipped or ignored);
 //   - an install started without the GPREGRET request, or with an image that is not Ready, or the request surviving
 //     the attempt;
-//   - finishInstall() calling a mismatching image installed, or losing the staged image when it does not match.
+//   - finishInstall() calling a mismatching image installed, or losing the staged image when it does not match;
+//   - bin/lora-ota.py and the firmware disagreeing on the manifest layout, the XEdDSA signature, the merkle tree or the
+//     LZMA options: the fixture is a package that script built, received here through ota_common::OtaReceiver.
 //
 // Runs only where ota-common is on the include path ([env:native-windows-lora-ota], [env:coverage-lora-ota]);
 // elsewhere the suite is empty.
@@ -27,10 +29,14 @@
 #define OTA_HOST_EMU 1
 #include "support/LoraOtaHostEmu.h"
 
+#undef APP_ENV
+#define APP_ENV testboard // the fixture package is signed for this board, whatever env runs the suite
+
 #include "modules/LoraOta/OtaInstall.cpp"
 #include "modules/LoraOta/OtaStaging.cpp"
 
 #include "fixture_image.h"
+#include "ota_common/admin_key_verifier.h"
 #include "ota_common/sha256.h"
 #include "support/LoraOtaStagingUtil.h"
 
@@ -41,9 +47,8 @@ static uint8_t image[FIXTURE_IMAGE_LEN];
 
 static ota_common::Manifest fixtureManifest()
 {
-    auto m = lotaManifest(1024, sizeof(FIXTURE_PAYLOAD), FIXTURE_IMAGE_LEN);
-    m.reserved0 = FIXTURE_DICT_PROPS;
-    ota_common::Sha256::hash(image, FIXTURE_IMAGE_LEN, m.output_sha256);
+    ota_common::Manifest m;
+    memcpy(&m, FIXTURE_PACKAGE + FIXTURE_MANIFEST_OFF, sizeof(m));
     return m;
 }
 
@@ -99,7 +104,7 @@ void tearDown(void) {}
 
 void test_install_notArmed_doesNothing(void)
 {
-    stage(fixtureManifest(), sizeof(FIXTURE_PAYLOAD) / 1024 + 1);
+    stage(fixtureManifest(), fixtureManifest().block_count);
     InstallResult r;
     bool reset;
     runInstall(&r, &reset);
@@ -199,6 +204,85 @@ void test_finishInstall_mismatchKeepsImageReady(void)
     TEST_ASSERT_EQUAL(StagingState::Ready, stagedState());
 }
 
+// Answers the receiver's requests from the fixture package, the way bin/lora-ota.py load and the node seeder do.
+struct PackageSeeder : ota_common::IFrameOut {
+    ota_common::OtaReceiver *rx = nullptr;
+    std::vector<uint16_t> requests;
+    void send_frame(const uint8_t *data, size_t len) override
+    {
+        ota_common::OtaFrameHeader h;
+        TEST_ASSERT_TRUE(ota_common::frame_header_unpack(data, len, h));
+        if (h.type == ota_common::OtaFrameType::Request)
+            requests.push_back(h.index);
+    }
+    void unit(ota_common::OtaFrameType type, uint16_t index, const uint8_t *data, size_t len)
+    {
+        for (size_t off = 0; off < len; off += ota_common::kMaxFragment) {
+            size_t n = len - off < ota_common::kMaxFragment ? len - off : ota_common::kMaxFragment;
+            lotaFrame(*rx, type, 1, index, off, len, data + off, n);
+        }
+    }
+    void run(const ota_common::Manifest &m)
+    {
+        std::vector<ota_common::Hash256> leaves;
+        for (uint32_t off = 0; off < m.payload_length; off += 1024)
+            leaves.push_back(ota_common::hash_leaf(FIXTURE_PAYLOAD + off, std::min<size_t>(1024, m.payload_length - off)));
+        rx->poll();
+        while (!requests.empty()) {
+            uint16_t i = requests.back();
+            requests.clear();
+            if (i == ota_common::kIndexManifest) {
+                unit(ota_common::OtaFrameType::Manifest, i, FIXTURE_PACKAGE + FIXTURE_MANIFEST_OFF, sizeof(m) + 64);
+                continue;
+            }
+            auto proof = ota_common::merkle_proof(leaves, i);
+            unit(ota_common::OtaFrameType::Proof, i, reinterpret_cast<const uint8_t *>(proof.data()), proof.size() * 32);
+            uint32_t off = i * 1024;
+            unit(ota_common::OtaFrameType::Block, i, FIXTURE_PAYLOAD + off, std::min<size_t>(1024, m.payload_length - off));
+        }
+    }
+};
+
+void test_toolPackage_isReceivedVerifiedAndInstalled(void)
+{
+    ota_common::AdminKeyVerifier verifier;
+    verifier.add_key(FIXTURE_PUBKEY);
+    OtaStaging st;
+    st.load();
+    PackageSeeder seeder;
+    ota_common::OtaReceiver rx(st, seeder, 1, &verifier);
+    seeder.rx = &rx;
+    st.attach(&rx);
+    seeder.run(fixtureManifest());
+    TEST_ASSERT_FALSE_MESSAGE(rx.aborted(), "the script's signature must verify against its public key");
+    TEST_ASSERT_TRUE_MESSAGE(rx.complete(), "every block must pass its merkle proof");
+    TEST_ASSERT_EQUAL(StagingState::Ready, st.state());
+    requestInstall();
+    InstallResult r;
+    bool reset;
+    runInstall(&r, &reset);
+    TEST_ASSERT_TRUE(reset);
+    TEST_ASSERT_EQUAL_UINT8_ARRAY(image, &lota_emu::iflash[lota_emu::appStartAddr], FIXTURE_IMAGE_LEN);
+}
+
+void test_toolPackage_isRefusedWithoutItsAdminKey(void)
+{
+    uint8_t other[32];
+    memcpy(other, FIXTURE_PUBKEY, sizeof(other));
+    other[5] ^= 1;
+    ota_common::AdminKeyVerifier verifier;
+    verifier.add_key(other);
+    OtaStaging st;
+    st.load();
+    PackageSeeder seeder;
+    ota_common::OtaReceiver rx(st, seeder, 1, &verifier);
+    seeder.rx = &rx;
+    st.attach(&rx);
+    seeder.run(fixtureManifest());
+    TEST_ASSERT_TRUE(rx.aborted());
+    TEST_ASSERT_EQUAL(StagingState::Empty, st.state());
+}
+
 void setup()
 {
     UNITY_BEGIN();
@@ -209,6 +293,8 @@ void setup()
     RUN_TEST(test_install_vectorTableOutsideApp_erasesNothing);
     RUN_TEST(test_install_imageNotReady_erasesNothing);
     RUN_TEST(test_finishInstall_mismatchKeepsImageReady);
+    RUN_TEST(test_toolPackage_isReceivedVerifiedAndInstalled);
+    RUN_TEST(test_toolPackage_isRefusedWithoutItsAdminKey);
     exit(UNITY_END());
 }
 

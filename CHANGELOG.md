@@ -4,6 +4,21 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ## 2026-12-23
 
+### Added (branch `lora-ota-qspi`, experimental)
+
+- LoRa OTA for the Seeed Xiao nRF52840 kit, env `seeed_xiao_nrf52840_kit-ota`: a signed, LZMA2-compressed firmware image
+  is received over LoRa from a direct neighbor, staged in the on-board 2 MB QSPI flash and installed at boot after its
+  SHA-256 is checked. The full firmware stays, except for the OLED emoji bitmaps (`EXCLUDE_EMOJI`, 7 KB), without which
+  only 0.5 KB of flash was left. Port of formiification/firmware's LoRaOTA.
+- `bin/lora-ota.py` builds and signs packages from a `.uf2`, loads them into the attached node over USB or TCP (resumes
+  after an interruption), and starts the install or the relay to a neighbor. The node takes a package only when one of its
+  `security.admin_key` entries signed it.
+- An attached client can act as the seeder: its frames get the same signature and merkle checks as frames off the air,
+  and the answers go to the client only, never on air. On a managed node (`security.is_managed`) a local client cannot
+  start an install or a relay.
+- Checked on hardware so far: the QSPI flash answers (2048 KB), status over USB, refusal of a package signed by an unknown
+  key. Not yet: writing an image to QSPI, the boot installer, transfer over LoRa.
+
 ### Changed
 
 - Merged upstream `develop` up to 069a8b4ca (72 commits since 24b3e7584). All fork changes are kept. Where both sides touched

@@ -70,6 +70,7 @@ class LoraOtaModule : public SinglePortModule,
     void handleQueryNeighbors(const meshtastic_MeshPacket &mp, const uint8_t *p, size_t n);
     void loadAdminKeys();
     bool isAdminCommand(const meshtastic_MeshPacket &mp) const;
+    static bool isLocal(NodeNum n); // an attached client (or ourselves): frames to it go to the phone API, not on air
 
     void handleSeedTo(const meshtastic_MeshPacket &mp, const uint8_t *p, size_t n);
     void handleActivate(const meshtastic_MeshPacket &mp, const uint8_t *p, size_t n);

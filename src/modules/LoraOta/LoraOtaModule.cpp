@@ -71,6 +71,13 @@ void LoraOtaModule::sendTo(NodeNum to, uint8_t channel, const uint8_t *data, siz
         packetPool.release(p);
         return;
     }
+    if (isLocal(to)) {
+        p->to = nodeDB->getNodeNum();
+        p->decoded.payload.size = len;
+        memcpy(p->decoded.payload.bytes, data, len);
+        service->sendToPhone(p); // never on air
+        return;
+    }
     p->to = to;
     p->channel = channel;
     int hops = zeroHop ? 0 : hopsTo(to);
@@ -97,6 +104,8 @@ uint32_t LoraOtaModule::frameAirMs(size_t len)
 
 uint32_t LoraOtaModule::requestWaitMs() const
 {
+    if (isLocal(seeder))
+        return 0; // no airtime involved
     uint32_t need = reqAirMs * 1000 / rxDutyPermille, since = millis() - reqFromMs;
     return reqFromMs && since < need ? need - since : 0;
 }
@@ -171,8 +180,15 @@ int LoraOtaModule::hopsTo(NodeNum peer) const
     return -1; // unknown: the node's default hop limit
 }
 
+bool LoraOtaModule::isLocal(NodeNum n)
+{
+    return n == 0 || n == nodeDB->getNodeNum();
+}
+
 bool LoraOtaModule::isAdminCommand(const meshtastic_MeshPacket &mp) const
 {
+    if (mp.from == 0) // an attached client, trusted as AdminModule trusts it; the image still needs an admin signature
+        return !config.security.is_managed;
     if (!mp.pki_encrypted || mp.public_key.size != 32)
         return false;
     for (pb_size_t i = 0; i < config.security.admin_key_count; i++) {
@@ -337,7 +353,10 @@ void LoraOtaModule::afterFrame()
 
 ProcessMessage LoraOtaModule::handleReceived(const meshtastic_MeshPacket &mp)
 {
-    if (isFromUs(&mp))
+    // from == 0: a client attached over USB, BLE or TCP. It may act as the seeder (bin/lora-ota.py load), which is how
+    // the first image gets into a mesh. As in AdminModule, callModules() has to vouch for the origin.
+    const bool local = mp.from == 0;
+    if (local ? !(currentRequest == &mp && currentRequestSource == RX_SRC_USER) : isFromUs(&mp))
         return ProcessMessage::STOP;
     OtaFrameHeader h;
     const uint8_t *data = mp.decoded.payload.bytes;
@@ -347,8 +366,10 @@ ProcessMessage LoraOtaModule::handleReceived(const meshtastic_MeshPacket &mp)
     const uint8_t *body = data + ota_common::kFrameHeaderLen;
     size_t bodyLen = len - ota_common::kFrameHeaderLen;
     uint8_t type = static_cast<uint8_t>(h.type);
-    noteHops(mp);
-    requestKey(mp.from, mp.channel);
+    if (!local) {
+        noteHops(mp);
+        requestKey(mp.from, mp.channel);
+    }
 
     if (type == static_cast<uint8_t>(LoraOtaExtFrame::Query)) {
         handleQuery(mp, body, bodyLen);
@@ -376,8 +397,8 @@ ProcessMessage LoraOtaModule::handleReceived(const meshtastic_MeshPacket &mp)
     if (h.type == OtaFrameType::Start) {
         if (relayActive() || phase == Phase::Installing)
             return ProcessMessage::STOP; // the staged image is in use
-        if (sessionLive && mp.from != seeder)
-            return ProcessMessage::STOP; // busy with another seeder
+        if (sessionLive && mp.from != seeder && !local)
+            return ProcessMessage::STOP; // busy with another seeder (an attached client takes over)
         if (!rx || mp.from != seeder || h.session != sessionId) {
             startSession(mp, h.session);
             manifestFill = 0;
@@ -398,7 +419,8 @@ ProcessMessage LoraOtaModule::handleReceived(const meshtastic_MeshPacket &mp)
         uint16_t d = bodyLen >= 13 ? body[12] : RX_DUTY_DEFAULT_PERMILLE;
         rxDutyPermille = d < RX_DUTY_MIN_PERMILLE ? RX_DUTY_MIN_PERMILLE : d > RX_DUTY_MAX_PERMILLE ? RX_DUTY_MAX_PERMILLE : d;
     }
-    reqAirMs += frameAirMs(len); // the seeder's airtime counts against our share
+    if (!local)
+        reqAirMs += frameAirMs(len); // the seeder's airtime counts against our share
     unansweredPolls = 0;
     rx->on_frame(data, len);
     afterFrame();
@@ -453,7 +475,7 @@ void LoraOtaModule::handleSeedTo(const meshtastic_MeshPacket &mp, const uint8_t 
             relay.finish(RelayState::Cancelled);
         return;
     } else if (relayActive() && target == relay.target) {
-        relayCtl.commander = mp.from;
+        relayCtl.commander = getFrom(&mp);
         relayCtl.commanderChannel = mp.channel;
         relayReport(true);
         return;
@@ -465,7 +487,7 @@ void LoraOtaModule::handleSeedTo(const meshtastic_MeshPacket &mp, const uint8_t 
         sendSeedReport(mp.from, mp.channel, target, refusal, 0xFF, 0, 0, 0, 0);
         return;
     }
-    relayCtl.commander = mp.from;
+    relayCtl.commander = getFrom(&mp); // our own number for an attached client: 0 means nobody to report to
     relayCtl.commanderChannel = mp.channel;
     LOG_INFO("LoRa OTA: seeding staged image to 0x%08x for 0x%08x", target, mp.from);
     relayReport(true);
