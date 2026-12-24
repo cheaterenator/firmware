@@ -25,8 +25,9 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
   times it takes. It also waits while the supply is under 2.7 V. What is left is about 0.2 s in all, when that first page is
   being replaced: a cut there still leaves the node waiting for a `.uf2` on USB, and may need a double tap on reset.
   Before, any cut in the 25 s of writing did that (checked on the Xiao by pulling the plug). An install now takes about
-  45 s instead of 36. The protection is there for updates started from a firmware that already has it. Checked so far: a
-  full install on the Xiao, and in a simulation a power cut at every single flash write.
+  45 s instead of 36. The protection is there for updates started from a firmware that already has it. Checked on the
+  Xiao by pulling the plug three times during one install: it came back on the new version 14 s after the last time, with no
+  help. In a simulation, power was cut at every single flash write.
 
 - `bin/lora-ota.py --dest !id` works on a node over LoRa through any attached node with stock firmware, `meshtasticd`
   included (`--host`): the attached node is only the radio, so no hub firmware is needed. `load --duty` sets the airtime
