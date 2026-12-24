@@ -82,7 +82,8 @@ OTA_RAMFUNC void ramSetBank0(uint32_t *buf, uint16_t bank0, uint32_t size)
 
 [[noreturn]] OTA_RAMFUNC void ramInstall(const InstallCtx *c)
 {
-    // Invalid first: a power cut from here until the end leaves the bootloader in OTA DFU (recoverable over BLE/USB).
+    // Invalid first: after a power cut from here until the end the bootloader starts no half-written image, it waits for
+    // a new one. Stock Adafruit/Seeed bootloaders wait on USB only, not on BLE.
     ramSetBank0(c->pageBuf, BANK_INVALID_APP, 0);
     const uint8_t *in = reinterpret_cast<const uint8_t *>(c->inBuf);
     size_t inPos = 0, inLen = 0;

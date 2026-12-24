@@ -18,8 +18,12 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
   start an install or a relay.
 - Checked on a Xiao nRF52840 kit: a full 450 KB package loaded over USB in about 6 minutes, an interrupted load resumed
   where it stopped, and the image installed at boot; the node was back 36 s later on the new version. The Seeed bootloader
-  accepts it. A package signed by a key that is not an admin key is refused. Not checked yet: a power cut during the
-  install.
+  accepts it. A package signed by a key that is not an admin key is refused.
+- A power cut while the image is being written (about 25 s of the install) does not brick the node, but it does not
+  recover by itself either: the bootloader waits for firmware on USB, and with the stock Seeed bootloader not over
+  Bluetooth. Give a node that is hard to reach a reliable supply before installing. Checked on the Xiao by pulling the plug
+  18 s into the install: it came back as the `XIAO-SENSE` drive, took a `.uf2`, and kept its settings and the staged
+  image, which then installed without a new transfer.
 
 - `bin/lora-ota.py --dest !id` works on a node over LoRa through any attached node with stock firmware, `meshtasticd`
   included (`--host`): the attached node is only the radio, so no hub firmware is needed. `load --duty` sets the airtime
