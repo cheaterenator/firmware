@@ -13,8 +13,8 @@
 //   - a torn meta write losing the progress recorded before it (meta written to the slot holding the current one);
 //   - a new image written over the old one's bytes without erasing;
 //   - check() letting through delta or non-LZMA packages, another board's image, an image larger than the app
-//     region (up to the warm-store ring at 0xEA000) or a payload larger than the external flash, or rejecting one
-//     exactly at those limits;
+//     region (up to the warm-store ring at 0xEA000) or a payload that leaves no room in the external flash for the
+//     decompressed copy the installer puts there, or rejecting one exactly at those limits;
 //   - put_block() accepting blocks out of order or of the wrong length.
 //
 // Runs only where ota-common is on the include path ([env:native-windows-lora-ota], [env:coverage-lora-ota]);
@@ -152,7 +152,7 @@ void test_staging_newManifestDiscardsOldImage(void)
 void test_staging_checkRejectsWhatThisBoardCannotTake(void)
 {
     const uint32_t appRoom = APP_FLASH_END - lota_emu::appStartAddr;
-    const uint32_t xRoom = lota_emu::xchip.size() - PAYLOAD_OFF;
+    const uint32_t xRoom = lota_emu::xchip.size() - PAYLOAD_OFF - 5 * OTA_PAGE; // 20000 bytes of image: a 5-page copy
     auto m = lotaManifest(1000, 9500, appRoom);
     TEST_ASSERT_EQUAL_MESSAGE(Reject::None, OtaStaging::check(m), "an image that exactly fills the app region fits");
 
@@ -160,7 +160,7 @@ void test_staging_checkRejectsWhatThisBoardCannotTake(void)
     TEST_ASSERT_EQUAL(Reject::TooBig, OtaStaging::check(m));
 
     m = lotaManifest(4096, xRoom, 20000);
-    TEST_ASSERT_EQUAL_MESSAGE(Reject::None, OtaStaging::check(m), "a payload that exactly fills the external flash fits");
+    TEST_ASSERT_EQUAL_MESSAGE(Reject::None, OtaStaging::check(m), "a payload that ends where the image copy starts fits");
     m = lotaManifest(4096, xRoom + 1, 20000);
     TEST_ASSERT_EQUAL(Reject::TooBig, OtaStaging::check(m));
 

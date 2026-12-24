@@ -68,9 +68,9 @@ Reject OtaStaging::check(const ota_common::Manifest &m)
     const uint32_t flashSize = xflash::size();
     if (!flashSize)
         return Reject::NoFlash;
-    if (m.payload_length > flashSize - PAYLOAD_OFF)
-        return Reject::TooBig;
     if (m.output_length == 0 || (uint64_t)appStart() + m.output_length > APP_FLASH_END)
+        return Reject::TooBig;
+    if ((uint64_t)PAYLOAD_OFF + alignUp(m.payload_length) + alignUp(m.output_length) > flashSize)
         return Reject::TooBig;
     return Reject::None;
 }

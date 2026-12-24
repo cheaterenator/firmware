@@ -2,9 +2,9 @@
 # trunk-ignore-all(ruff/F821)
 # trunk-ignore-all(flake8/F821): For SConstruct imports
 #
-# Post-link guard for the LoRa OTA installer: it rewrites the application flash while running, so every
-# function it reaches must live in RAM (.data) and must never branch back into flash. From formiification/firmware;
-# the range covers the Xiao's S140 v7 layout and the external-flash read is required too.
+# Post-link guard for the LoRa OTA installer: it erases page 0 of the application while running, so every function that
+# step reaches must live in RAM (.data) and must never branch back into flash. From formiification/firmware; the range
+# covers the Xiao's S140 v7 layout too.
 import os
 import re
 
@@ -16,7 +16,7 @@ if not os.path.isfile(_OBJDUMP):
     _OBJDUMP = "arm-none-eabi-objdump"
 RAM = (0x20000000, 0x20040000)
 APP = (0x26000, 0xEA000)  # the application region being rewritten (S140 v6 or v7), up to the warm-store ring
-REQUIRED = ("ramInstall", "ota_unxz_run", "xz_dec_lzma2_run", "nvmcErase", "nvmcWrite", "xflashReadWords")
+REQUIRED = ("ramPlantStub", "nvmcErase", "nvmcWrite")
 
 
 def _check(source, target, env):

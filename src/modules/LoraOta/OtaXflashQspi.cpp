@@ -1,9 +1,9 @@
 // OtaXflash on the nRF52840 QSPI peripheral, single-line FASTREAD / PP (no quad-enable bit to set), blocking nrfx calls.
-// Pins come from the env (LORA_OTA_QSPI_*); the defaults are the Seeed Xiao nRF52840's on-board P25Q16H.
 #include "OtaProtocol.h"
 
 #if defined(LORA_OTA_NODE) && !defined(OTA_HOST_EMU)
 
+#include "OtaQspiPins.h"
 #include "OtaXflash.h"
 #include <cstring>
 // The Adafruit core's nrfx_config.h enables the driver but leaves this out; blocking calls never take the interrupt.
@@ -12,15 +12,6 @@
 #endif
 #include <nrf_gpio.h>
 #include <nrfx_qspi.h>
-
-#ifndef LORA_OTA_QSPI_SCK
-#define LORA_OTA_QSPI_SCK 21
-#define LORA_OTA_QSPI_CSN 25
-#define LORA_OTA_QSPI_IO0 20
-#define LORA_OTA_QSPI_IO1 24
-#define LORA_OTA_QSPI_IO2 22
-#define LORA_OTA_QSPI_IO3 23
-#endif
 
 namespace lora_ota
 {

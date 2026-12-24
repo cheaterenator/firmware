@@ -1,6 +1,6 @@
 #pragma once
-// LoRa OTA staging in external NOR flash (OtaXflash): two meta sectors written in turn, then the LZMA payload.
-// The running image is never touched until OtaInstall decompresses the payload over it at boot.
+// LoRa OTA staging in external NOR flash (OtaXflash): two meta sectors written in turn, then the LZMA payload. The running image
+// is never touched until OtaInstall replaces it at boot, from a decompressed copy it puts at the end of the external flash.
 
 #include "OtaProtocol.h"
 
@@ -18,7 +18,7 @@ namespace lora_ota
 constexpr uint32_t OTA_PAGE = 4096; // internal flash page
 // The app region ends below the 12 KB warm-node-store ring (nrf52840_s140_v*.ld); the image may grow up to it.
 constexpr uint32_t APP_FLASH_END = 0xEA000;
-// External flash layout: meta A, meta B, payload.
+// External flash layout: meta A, meta B, payload; at the very end the image copy (imageCopyOff()).
 constexpr uint32_t META_OFF_A = 0;
 constexpr uint32_t META_OFF_B = xflash::SECTOR;
 constexpr uint32_t PAYLOAD_OFF = 2 * xflash::SECTOR;
@@ -54,6 +54,12 @@ uint32_t imageEnd();
 inline uint32_t alignUp(uint32_t v, uint32_t a = OTA_PAGE)
 {
     return (v + a - 1) & ~(a - 1);
+}
+
+// Where the installer keeps the decompressed image: the last whole pages of the external flash.
+inline uint32_t imageCopyOff(const ota_common::Manifest &m)
+{
+    return xflash::size() - alignUp(m.output_length);
 }
 
 class OtaStaging final : public ota_common::IBlockStore

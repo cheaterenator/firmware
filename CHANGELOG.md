@@ -19,11 +19,14 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 - Checked on a Xiao nRF52840 kit: a full 450 KB package loaded over USB in about 6 minutes, an interrupted load resumed
   where it stopped, and the image installed at boot; the node was back 36 s later on the new version. The Seeed bootloader
   accepts it. A package signed by a key that is not an admin key is refused.
-- A power cut while the image is being written (about 25 s of the install) does not brick the node, but it does not
-  recover by itself either: the bootloader waits for firmware on USB, and with the stock Seeed bootloader not over
-  Bluetooth. Give a node that is hard to reach a reliable supply before installing. Checked on the Xiao by pulling the plug
-  18 s into the install: it came back as the `XIAO-SENSE` drive, took a `.uf2`, and kept its settings and the staged
-  image, which then installed without a new transfer.
+- The install goes on by itself after a power cut. The running firmware first unpacks the image into the spare part of the
+  QSPI flash and checks it there; then a 1 KB program takes the first page of the application, copies the image in, and
+  replaces itself last. If the power fails, the stock bootloader starts that program again and it carries on, however many
+  times it takes. It also waits while the supply is under 2.7 V. What is left is about 0.2 s in all, when that first page is
+  being replaced: a cut there still leaves the node waiting for a `.uf2` on USB, and may need a double tap on reset.
+  Before, any cut in the 25 s of writing did that (checked on the Xiao by pulling the plug). An install now takes about
+  45 s instead of 36. The protection is there for updates started from a firmware that already has it. Checked so far: a
+  full install on the Xiao, and in a simulation a power cut at every single flash write.
 
 - `bin/lora-ota.py --dest !id` works on a node over LoRa through any attached node with stock firmware, `meshtasticd`
   included (`--host`): the attached node is only the radio, so no hub firmware is needed. `load --duty` sets the airtime
