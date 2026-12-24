@@ -4,7 +4,7 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ## 2026-12-23
 
-### Added (branch `lora-ota-qspi`, experimental)
+### Added (experimental, only in env `seeed_xiao_nrf52840_kit-ota`)
 
 - LoRa OTA for the Seeed Xiao nRF52840 kit, env `seeed_xiao_nrf52840_kit-ota`: a signed, LZMA2-compressed firmware image
   is received over LoRa from a direct neighbor, staged in the on-board 2 MB QSPI flash and installed at boot after its
@@ -38,7 +38,7 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
   command was refused, and a signed one installed the image. Heavy frame loss (up to 25%) was checked only in a
   simulation.
 
-### Fixed (branch `lora-ota-qspi`)
+### Fixed (LoRa OTA)
 
 - The Xiao's QSPI flash was found on the first boot only: once the firmware had put it into deep power-down, it could not
   be woken again. It is now woken over GPIO before the QSPI peripheral starts.
