@@ -18,19 +18,25 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
   start an install or a relay.
 - Checked on a Xiao nRF52840 kit: a full 450 KB package loaded over USB in about 6 minutes, an interrupted load resumed
   where it stopped, and the image installed at boot; the node was back 36 s later on the new version. The Seeed bootloader
-  accepts it. A package signed by a key that is not an admin key is refused. Not checked yet: transfer over LoRa, and a
-  power cut during the install.
+  accepts it. A package signed by a key that is not an admin key is refused. Not checked yet: a power cut during the
+  install.
 
 - `bin/lora-ota.py --dest !id` works on a node over LoRa through any attached node with stock firmware, `meshtasticd`
   included (`--host`): the attached node is only the radio, so no hub firmware is needed. `load --duty` sets the airtime
   share (0.5 to 4.5%) the target paces itself to, and `install --key` signs the install command, so the attached node does
-  not have to be an admin. A full image takes about 4 hours at 4.5% on ShortFast and about 41 on LongFast, by
-  calculation. Checked only against the real receiver code on a PC, with up to 25% of the frames lost; not over the air.
+  not have to be an admin. A full image takes about 4 hours at 4.5% on ShortFast and, by calculation, about 41 on
+  LongFast. Checked over the air on ShortFast, at bench range, through a Heltec V3 with the fork's ordinary 2.8.2
+  firmware: 440 blocks in just under 4 hours, two interrupted transfers resumed where they stopped, an unsigned install
+  command was refused, and a signed one installed the image. Heavy frame loss (up to 25%) was checked only in a
+  simulation.
 
 ### Fixed (branch `lora-ota-qspi`)
 
 - The Xiao's QSPI flash was found on the first boot only: once the firmware had put it into deep power-down, it could not
   be woken again. It is now woken over GPIO before the QSPI peripheral starts.
+- `bin/lora-ota.py install --dest` said "the node refused to install" while the node was installing: it took a late answer
+  to an earlier query for the answer to its command. It now waits for the real answer. It also drops the old status frames
+  the attached node had queued while no client was connected, which could show an outdated state.
 
 ### Changed
 

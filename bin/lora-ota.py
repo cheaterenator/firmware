@@ -41,6 +41,8 @@ MANIFEST = struct.Struct("<IHH32s48s16sIII32sI32sII")
 HEADER = struct.Struct("<BBHHH")
 BLOCK_SIZE = 1024
 MAX_FRAGMENT = 225  # over USB; over the air RADIO_FRAGMENT, as the node seeder: room for the PKI overhead
+REPLAY_S = 3  # time for the attached node to hand over its queue after connecting
+LATE_STATUS_S = 20  # how long a stale Status may precede the answer to Activate
 RADIO_FRAGMENT = 200
 INDEX_MANIFEST = 0xFFFF
 APP_END = 0xEA000
@@ -374,6 +376,10 @@ class Node:
             if not self.lora.region:
                 sys.exit("the attached node has no LoRa region set: it cannot transmit")
             self._exchange_keys()
+            # The attached node hands over what it queued while no client was connected: old Status frames too.
+            time.sleep(REPLAY_S)
+            while not self.rx.empty():
+                self.rx.get_nowait()
 
     def _exchange_keys(self):
         """The frames are PKI DMs: each side needs the other's public key, which travels in NodeInfo."""
@@ -546,8 +552,19 @@ def cmd_install(a, node):
     if a.key:
         body += xeddsa_sign(read_key(a.key), signed_message(ACTIVATE_TAG + p.output_sha256))
     node.send(ACTIVATE, body)
-    b = node.wait(STATUS, 60 if node.remote else 5)
-    if b and parse_status(b)["phase"] != 5:
+    # Over radio the first Status may be a late answer to an earlier Query, so a refusal is one that no
+    # Installing follows.
+    end = time.monotonic() + (60 if node.remote else 5)
+    b, accepted = None, False
+    while not accepted and (left := end - time.monotonic()) > 0:
+        f = node.wait(STATUS, left)
+        if f:
+            if b is None and node.remote:
+                end = min(end, time.monotonic() + LATE_STATUS_S)
+            b, accepted = f, parse_status(f)["phase"] == 5
+            if not node.remote:
+                break
+    if b and not accepted:
         hint = " (the attached node is not one of its admins: pass --key)" if node.remote and not a.key else ""
         sys.exit("the node refused to install" + hint)
     if not b and not node.remote:
@@ -555,7 +572,10 @@ def cmd_install(a, node):
     print("installing: the node reboots in 3 s, checks the image and rewrites itself. Keep it powered for a minute.")
     if node.remote:
         time.sleep(60)
-        s = node.try_status(6)
+        for _ in range(6):
+            s = node.try_status(1)
+            if s and s["state"] == 5:  # anything else may be a Status sent before the reboot
+                break
         if not s:
             sys.exit("no answer after the install; ask again with status")
         print_status(s)
