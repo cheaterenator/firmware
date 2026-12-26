@@ -49,6 +49,8 @@ FRAMEWORK = ("/FrameworkArduino/", "/cores/nRF5/")
 USB_ISR = "Adafruit_TinyUSB_nrf"  # USBD_IRQHandler
 # Library .cpp files that define vector-table ISRs (the rest of their lib stays LTO'd):
 LIB_ISR = ("/bluefruit.cpp", "/Wire_nRF52.cpp", "/PDM.cpp", "/RotaryEncoder.cpp")
+# Refers to an image embedded by inline assembly, whose symbols LTO cannot see:
+EMBEDS_IMAGE = "/GDFUInstaller.cpp"
 
 
 # The active board variant file owns strong overrides of the core's weak initVariant()/
@@ -127,6 +129,7 @@ def _no_lto(node):
         USB_ISR in path
         or any(s in path for s in FRAMEWORK)
         or any(s in path for s in LIB_ISR)
+        or EMBEDS_IMAGE in path
     ):
         return env.Object(
             node,

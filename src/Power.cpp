@@ -26,6 +26,7 @@
 #include "main.h"
 #include "memory/MemAudit.h"
 #include "meshUtils.h"
+#include "modules/BootloaderInstallModule.h"
 #include "power/PowerBank.h"
 #include "power/PowerHAL.h"
 #include "power/SGM41562.h"
@@ -1062,6 +1063,9 @@ void Power::reboot()
     ESP.restart();
 #elif defined(ARCH_NRF52)
     nrf52FlashQuiesce();
+#ifdef GDFU_BOOTLOADER
+    BootloaderInstallModule::installIfRequested();
+#endif
     NVIC_SystemReset();
 #elif defined(ARCH_RP2040)
     rp2040.reboot();
