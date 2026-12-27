@@ -2,6 +2,27 @@
 
 Fork-specific changes on top of upstream Meshtastic. Upstream release notes live in `debian/changelog`.
 
+## 2026-12-27
+
+### Changed
+
+- Merged upstream `develop` up to 30ff12ee1 (12 commits since 069a8b4ca). All fork changes are kept. What it brings:
+  - LR2021: frames whose RX FIFO holds fewer bytes than the chip reports are dropped instead of being read as filler.
+  - Meshnology W15 drives the LR2021 TCXO at 2.2 V. Wio Tracker L1 Pro 1W caps the SX1262 drive at 12 dBm (more can damage the
+    PA) and has a corrected PA gain table.
+  - Trackball and joystick directions repeat and roll over properly, games pause when another frame or a banner takes the
+    input, and they fit 128x128 screens. The position screen hides fix age and heading when the position is fixed.
+  - `meshtasticd` has a `Virtual` display panel for BaseUI without hardware (`variants/native/portduino/VIRTUAL_DISPLAY.md`),
+    with `native-baseui-*` envs for the different screen classes. They sit next to the fork's `native-openwrt` and `native-json`.
+- `native-windows-tft` and `native-windows-mui` set `MESHTASTIC_USE_SDL=1`. Upstream now builds the SDL panel only with that
+  flag, and without it the BaseUI window would be missing.
+
+### Fixed
+
+- Transmit power on boards with an external PA: `limitPower()` starts from the configured power again, so re-initializing the
+  radio chip no longer subtracts the PA gain a second time. Upstream fixed this in #11782 and the fork had lost it. A very low
+  `tx_power` also no longer wraps around to full drive (upstream #12833).
+
 ## 2026-12-23
 
 ### Added (experimental, only in env `seeed_xiao_nrf52840_kit-ota`)

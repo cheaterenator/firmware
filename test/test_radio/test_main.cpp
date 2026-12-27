@@ -15,6 +15,7 @@
 #include "MeshRadio.h"
 #include "MeshService.h"
 #include "NodeDB.h"
+#include "PortduinoGlue.h"
 #include "RadioInterface.h"
 #include "RadioLibInterface.h"
 #include "Router.h"
@@ -107,6 +108,8 @@ class TestableRadioInterface : public RadioInterface
     uint8_t getCr() const { return cr; }
     uint8_t getSf() const { return sf; }
     float getBw() const { return bw; }
+    int8_t getPower() const { return power; }
+    void limitPowerPublic(int8_t loraMaxPower) { limitPower(loraMaxPower); }
 
     uint32_t getSlotTimeMsec() const { return slotTimeMsec; }
     static constexpr uint8_t cwMax() { return CWmax; }
@@ -895,6 +898,15 @@ class TestableRadioLibInterface : public RadioLibInterface
         return headerInfoValid;
     }
 
+    // What the chip's RX FIFO answers for the length readData() is about to read; true is a chip that cannot tell
+    bool fifoHoldsFrame = true;
+    uint32_t fifoChecks = 0;
+    bool rxFifoHoldsFrame(size_t) override
+    {
+        fifoChecks++;
+        return fifoHoldsFrame;
+    }
+
     // The radio thread reading the frame behind RX_DONE off the chip
     void receiveOnThread()
     {
@@ -1188,6 +1200,39 @@ static void test_handleReceiveInterrupt_threadFrameWithoutHeaderCrcIsDropped()
     TEST_ASSERT_EQUAL_UINT32(1, radioIf.rxGood);
 }
 
+// The LR2021 has been caught latching RX_DONE, with a valid header, no CRC error and a 104-byte length in its packet
+// status, over an RX FIFO holding 0 bytes. readData() reads the length it is given whatever the FIFO holds, so the
+// filler came back as RADIOLIB_ERR_NONE: 104 bytes of 0xFF, which decodes as a packet from 0xFFFFFFFF. A filler byte
+// other than 0xFF gives a plausible sender instead, and a NodeDB entry for a node that does not exist.
+//
+// Pinned, on the radio thread's read: the FIFO is asked before readData() empties it; a short FIFO turns readData()'s
+// clean verdict into a bad frame that is not delivered, and is not cleared a second time - readData() already dropped
+// the flags, and clearing again could take the RX_DONE of a frame that arrived since. A FIFO that holds the frame is
+// delivered as before. Regression guarded: trusting the packet status length over what the chip actually received.
+static void test_handleReceiveInterrupt_threadFrameWithShortRxFifoIsDropped()
+{
+    RxDeliveryRig rig;
+    FakeIrqRadio phy;
+    TestableRadioLibInterface radioIf(&phy);
+    memcpy(phy.rxFrame, rig.frame, sizeof(rig.frame));
+    phy.rxFrameLen = sizeof(rig.frame);
+
+    radioIf.fifoHoldsFrame = false;
+    phy.irqFlags = 1UL << RADIOLIB_IRQ_RX_DONE;
+    radioIf.receiveOnThread();
+    TEST_ASSERT_EQUAL_UINT32(1, radioIf.fifoChecks);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, rig.counter.received, "a frame the FIFO does not hold must not be delivered");
+    TEST_ASSERT_EQUAL_UINT32(1, radioIf.rxBad);
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(0, radioIf.discardedRxFrames, "readData() already cleared this frame");
+
+    radioIf.fifoHoldsFrame = true;
+    phy.irqFlags = 1UL << RADIOLIB_IRQ_RX_DONE;
+    radioIf.receiveOnThread();
+    TEST_ASSERT_EQUAL_UINT32_MESSAGE(1, rig.counter.received, "a frame the FIFO holds is delivered");
+    TEST_ASSERT_EQUAL_UINT32(1, radioIf.rxGood);
+    TEST_ASSERT_EQUAL_UINT32(1, radioIf.rxBad);
+}
+
 // RadioInterface::shouldRebroadcastEarlyLikeRouter() in src/mesh/RadioInterface.cpp:
 // CLIENT_BASE relays a directly heard non-infrastructure favorite early so a favorite that only
 // hears the base gets its implicit ACK in time. Infrastructure roles (ROUTER, ROUTER_LATE,
@@ -1343,6 +1388,64 @@ static void test_earlyRelay_clientBaseDirectFavoriteClientBaseIsLate()
 {
     TEST_ASSERT_FALSE(earlyRelayFor(meshtastic_Config_DeviceConfig_Role_CLIENT_BASE, EARLY_FAVORITE, 7, {7}, 6, -1,
                                     meshtastic_Config_DeviceConfig_Role_CLIENT_BASE));
+}
+
+// RadioInterface::limitPower() in src/mesh/RadioInterface.cpp: turns config.lora.tx_power into the chip
+// drive by subtracting the board's PA gain, then clamps to the driver's ceiling.
+// Why: tx_power is a client-supplied int8_t with no lower bound. Subtracting the gain in int8_t made a
+// very low request wrap to a large positive value, which the ceiling then turned into full drive: asking
+// for the least power transmitted the most. On a 1 W PA board that also exceeds the vendor's drive limit.
+// Regression guarded: doing the subtraction in int8_t again (or dropping the INT8_MIN clamp).
+struct PaGainScope {
+    int savedPoints = portduino_config.num_pa_points;
+    uint16_t savedGain[22];
+    bool savedLicensed = devicestate.owner.is_licensed;
+    int8_t savedTxPower = config.lora.tx_power;
+    PaGainScope(int points, const uint16_t *gain)
+    {
+        memcpy(savedGain, portduino_config.tx_gain_lora, sizeof(savedGain));
+        portduino_config.num_pa_points = points;
+        memcpy(portduino_config.tx_gain_lora, gain, points * sizeof(uint16_t));
+        devicestate.owner.is_licensed = false;
+    }
+    ~PaGainScope()
+    {
+        portduino_config.num_pa_points = savedPoints;
+        memcpy(portduino_config.tx_gain_lora, savedGain, sizeof(savedGain));
+        devicestate.owner.is_licensed = savedLicensed;
+        config.lora.tx_power = savedTxPower;
+    }
+};
+
+// Wio Tracker L1 Pro 1W curve and ceiling.
+static const uint16_t kL1Pro1wGain[22] = {18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16, 16};
+
+static void test_limitPower_curveVeryLowRequestStaysLow()
+{
+    PaGainScope scope(22, kL1Pro1wGain);
+    config.lora.tx_power = -115; // -115 - 18 = -133 wrapped to +123 in int8_t
+    testRadio->limitPowerPublic(12);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(-9, testRadio->getPower()); // at or below the SX126x floor
+}
+
+static void test_limitPower_singleGainVeryLowRequestStaysLow()
+{
+    const uint16_t gain[1] = {25}; // EBYTE E22-900M33S
+    PaGainScope scope(1, gain);
+    config.lora.tx_power = -110; // -110 - 25 = -135 wrapped to +121 in int8_t
+    testRadio->limitPowerPublic(8);
+    TEST_ASSERT_LESS_OR_EQUAL_INT(-9, testRadio->getPower());
+}
+
+static void test_limitPower_curveNormalRequestsUnchanged()
+{
+    PaGainScope scope(22, kL1Pro1wGain);
+    config.lora.tx_power = 20;
+    testRadio->limitPowerPublic(12);
+    TEST_ASSERT_EQUAL_INT(2, testRadio->getPower());
+    config.lora.tx_power = 30; // US limit; the curve asks for 14, the ceiling holds it at 12
+    testRadio->limitPowerPublic(12);
+    TEST_ASSERT_EQUAL_INT(12, testRadio->getPower());
 }
 
 void setUp(void)
@@ -1833,6 +1936,9 @@ void setup()
 
     UNITY_BEGIN();
     airTimeFixture = std::make_unique<ScopedAirTimeFixture>();
+    RUN_TEST(test_limitPower_curveVeryLowRequestStaysLow);
+    RUN_TEST(test_limitPower_singleGainVeryLowRequestStaysLow);
+    RUN_TEST(test_limitPower_curveNormalRequestsUnchanged);
     RUN_TEST(test_lr20x0BandClassification);
     RUN_TEST(test_earlyRelay_clientBaseDirectFavorite);
     RUN_TEST(test_earlyRelay_clientBaseFavoriteViaRelayIsLate);
@@ -1887,6 +1993,7 @@ void setup()
     RUN_TEST(test_clearReadIrqs_retiresTheDeadFramesHeaderAndPreamble);
     RUN_TEST(test_handleReceiveInterrupt_capturedFrameWithoutHeaderCrcIsDropped);
     RUN_TEST(test_handleReceiveInterrupt_threadFrameWithoutHeaderCrcIsDropped);
+    RUN_TEST(test_handleReceiveInterrupt_threadFrameWithShortRxFifoIsDropped);
     RUN_TEST(test_staleRxFlagAction_keepsFlagsInsideTheWindow);
     RUN_TEST(test_staleRxFlagAction_windowEndsAtExactlyOneMaxPacket);
     RUN_TEST(test_staleRxFlagAction_barePreambleIsOnlyCleared);

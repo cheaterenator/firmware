@@ -321,6 +321,7 @@ static void checkSpidevBufsiz()
     case x11:
     case fb:
     case hub75:
+    case virtual_screen:
         return; // not driven over spidev
     default:
         break;
@@ -566,6 +567,17 @@ static void applyDataDirectory()
 }
 #endif
 
+// The Virtual panel has no hardware, so display and touch settings left in the config must not claim any.
+static void releaseVirtualPanelHardware()
+{
+    if (portduino_config.displayPanel != virtual_screen)
+        return;
+    for (auto *pin : portduino_config.all_pins)
+        if (pin->config_section == "Display" || pin->config_section == "Touchscreen")
+            pin->enabled = false;
+    portduino_config.touchscreenModule = no_touchscreen;
+}
+
 /** apps run under portduino can optionally define a portduinoSetup() to
  * use portduino specific init code (such as gpioBind) to setup portduino on their host machine,
  * before running 'arduino' code.
@@ -707,6 +719,13 @@ void portduinoSetup()
 #ifndef ARCH_PORTDUINO_WASM
     if (!wisblockResolve() && !configCheck)
         exit(EXIT_FAILURE);
+#endif
+
+    // A product file loads last and can still change the panel, so with one to come the release waits for it.
+    if (portduino_config.lora_module != use_autoconf || portduino_config.force_simradio || configCheck || yamlOnly)
+        releaseVirtualPanelHardware();
+
+#ifndef ARCH_PORTDUINO_WASM
     if (!configCheck && !portduino_config.force_simradio && portduino_config.lora_module != use_autoconf)
         refusePeripheralConflicts();
 #endif
@@ -979,6 +998,7 @@ void portduinoSetup()
 
             if (loadConfig((portduino_config.available_directory + product_config).c_str())) {
                 std::cout << "autoconf: Using " << product_config << " as config file for " << autoconf_product << std::endl;
+                releaseVirtualPanelHardware();
             } else {
                 std::cerr << "autoconf: Unable to use " << product_config << " as config file for " << autoconf_product
                           << std::endl;
