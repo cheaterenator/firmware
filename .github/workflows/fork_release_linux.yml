@@ -90,6 +90,7 @@ jobs:
       PIP_BREAK_SYSTEM_PACKAGES: "1"
       PIP_ROOT_USER_ACTION: ignore
       PIO_ENV: ${{ matrix.pio_env }}
+      DEBIAN_RELEASE: ${{ matrix.debian }}
       PKG_NAME: meshtasticd-linux-${{ matrix.arch }}-${{ matrix.debian }}-${{ matrix.pio_env }}-${{ needs.version.outputs.long }}
     steps:
       # Same list as the Dockerfile. X11/SDL only go in for native-tft: [env:native]
@@ -106,6 +107,10 @@ jobs:
           )
           if [[ $PIO_ENV == native-tft ]]; then
             packages+=(libx11-dev libinput-dev libxkbcommon-x11-dev libsqlite3-dev libsdl2-dev)
+          fi
+          # glibc gained strlcpy() in 2.38; bookworm has 2.36 (see debian/control).
+          if [[ $DEBIAN_RELEASE == bookworm ]]; then
+            packages+=(libbsd-dev)
           fi
           apt-get update
           apt-get install --no-install-recommends -y "${packages[@]}"
