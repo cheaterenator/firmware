@@ -47,6 +47,7 @@ jobs:
     uses: ./.github/workflows/build_windows_bin.yml
     with:
       windows_ver: "2025"
+      build_msi: true # Off by default; the release job below needs the MSI artifact.
 
   release:
     if: github.repository_owner != 'meshtastic'
