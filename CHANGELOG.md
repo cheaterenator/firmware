@@ -4,6 +4,12 @@ Fork-specific changes on top of upstream Meshtastic. Upstream release notes live
 
 ## 2027-01-02
 
+### Added
+
+- `Fork Release Linux` workflow (manual only): builds `meshtasticd` for `native` and `native-tft` and attaches it to a Release
+  of this fork. Default is arm64 for Raspberry Pi, on Debian trixie (Raspberry Pi OS 13) and bookworm (Raspberry Pi OS 12);
+  amd64 is optional. Each package lists the runtime libraries it needs in `apt-packages.txt`.
+
 ### Changed
 
 - Merged upstream `develop` up to 2a21e6da4 (21 commits since 30ff12ee1). No conflicts, all fork changes are kept. What it

@@ -1,0 +1,188 @@
+# trunk-ignore-all(checkov/CKV_GHA_7): fork-only manual release inputs, not used upstream
+
+name: Fork Release Linux
+
+# Build the native Linux binary (meshtasticd) and publish it as a GitHub Release
+# in THIS repository only - same principle as fork_release.yml: a separate file
+# (no merge conflicts with upstream), workflow_dispatch only, and no step reaches
+# outside this repository.
+#
+# The binary links dynamically, so it only runs on the distro release it was
+# built on. That is why the build runs in a Debian container rather than directly
+# on the Ubuntu runner: Raspberry Pi OS 13 = trixie, Raspberry Pi OS 12 = bookworm.
+# arm64 uses GitHub's native ARM runner, no QEMU.
+
+on:
+  workflow_dispatch:
+    inputs:
+      pio_env:
+        type: choice
+        options:
+          - both
+          - native
+          - native-tft
+        default: both
+        description: native = headless/BaseUI, native-tft = MUI (X11).
+      arch:
+        type: choice
+        options:
+          - arm64
+          - amd64
+          - both
+        default: arm64
+        description: arm64 = Raspberry Pi with a 64-bit OS.
+      debian:
+        type: choice
+        options:
+          - both
+          - trixie
+          - bookworm
+        default: both
+        description: trixie = Raspberry Pi OS 13, bookworm = Raspberry Pi OS 12. Must match the target system.
+      publish:
+        type: boolean
+        default: true
+        description: Attach the result to a Release. Turn off to only get workflow artifacts.
+      draft:
+        type: boolean
+        default: true
+        description: Create the Release as a draft so you can review it before publishing.
+
+run-name: "Fork Release Linux: ${{ inputs.pio_env }}/${{ inputs.arch }}/${{ inputs.debian }} on ${{ github.repository }}"
+
+concurrency:
+  group: fork-release-linux-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions: read-all
+
+jobs:
+  version:
+    if: github.repository_owner != 'meshtastic'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get release version string
+        id: version
+        run: echo "long=$(./bin/buildinfo.py long)" >> "$GITHUB_OUTPUT"
+        env:
+          BUILD_LOCATION: local
+    outputs:
+      long: ${{ steps.version.outputs.long }}
+
+  build:
+    if: github.repository_owner != 'meshtastic'
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        pio_env: ${{ fromJSON(inputs.pio_env == 'both' && '["native","native-tft"]' || format('["{0}"]', inputs.pio_env)) }}
+        arch: ${{ fromJSON(inputs.arch == 'both' && '["arm64","amd64"]' || format('["{0}"]', inputs.arch)) }}
+        debian: ${{ fromJSON(inputs.debian == 'both' && '["trixie","bookworm"]' || format('["{0}"]', inputs.debian)) }}
+    name: ${{ matrix.pio_env }} ${{ matrix.arch }} ${{ matrix.debian }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    container: debian:${{ matrix.debian }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEBIAN_FRONTEND: noninteractive
+      PIP_BREAK_SYSTEM_PACKAGES: "1"
+      PIP_ROOT_USER_ACTION: ignore
+      PIO_ENV: ${{ matrix.pio_env }}
+      PKG_NAME: meshtasticd-linux-${{ matrix.arch }}-${{ matrix.debian }}-${{ matrix.pio_env }}-${{ needs.version.outputs.long }}
+    steps:
+      # Same list as the Dockerfile. X11/SDL only go in for native-tft: [env:native]
+      # picks SDL up on its own when present, and a headless Pi should not need it.
+      # git has to be there before checkout, which otherwise cannot fetch submodules.
+      - name: Install dependencies
+        run: |
+          set -euo pipefail
+          packages=(
+            curl g++ git ca-certificates pkg-config dpkg-dev python3-pip python3-grpc-tools
+            libgpiod-dev libyaml-cpp-dev libjsoncpp-dev libbluetooth-dev libsdbus-c++-dev libi2c-dev libuv1-dev
+            libcurl4-gnutls-dev libusb-1.0-0-dev libulfius-dev liborcania-dev libssl-dev libavahi-client-dev
+            libnotify-dev
+          )
+          if [[ $PIO_ENV == native-tft ]]; then
+            packages+=(libx11-dev libinput-dev libxkbcommon-x11-dev libsqlite3-dev libsdl2-dev)
+          fi
+          apt-get update
+          apt-get install --no-install-recommends -y "${packages[@]}"
+
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      # The workspace belongs to the runner's user, not to the container's root, and
+      # buildinfo.py silently drops the commit hash from the version if git refuses.
+      - name: Trust the workspace
+        run: git config --global --add safe.directory '*'
+
+      - name: Install PlatformIO
+        run: pip install "$(grep '^platformio==' .github/actions/setup-base/requirements.txt)"
+
+      - name: Build
+        run: ./bin/build-native.sh "$PIO_ENV"
+
+      - name: Smoke test the binary
+        run: |
+          set -euo pipefail
+          bin="release/meshtasticd_linux_$(uname -m)"
+          "$bin" --version
+          if ldd "$bin" | grep 'not found'; then exit 1; fi
+
+      # Laid out so that `sudo ./bin/native-install.sh` works from the unpacked directory.
+      - name: Package
+        run: |
+          set -euo pipefail
+          bin="release/meshtasticd_linux_$(uname -m)"
+          mkdir -p "$PKG_NAME/release" "$PKG_NAME/bin"
+          cp "$bin" "$PKG_NAME/release/"
+          cp -r bin/config-dist.yaml bin/config.d bin/meshtasticd.service bin/meshtasticd-start.sh bin/native-install.sh "$PKG_NAME/bin/"
+          # Runtime packages for this exact Debian release, names only.
+          deps=$(dpkg-shlibdeps -O "-e$bin")
+          echo "${deps#*Depends=}" | tr ',' '\n' | sed -E 's/\|.*//; s/\(.*//; s/[[:space:]]//g' | sort -u > "$PKG_NAME/apt-packages.txt"
+          test -s "$PKG_NAME/apt-packages.txt"
+          cat "$PKG_NAME/apt-packages.txt"
+          tar -czf "$PKG_NAME.tar.gz" "$PKG_NAME"
+
+      - name: Store the package as an artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ env.PKG_NAME }}
+          overwrite: true
+          path: ${{ env.PKG_NAME }}.tar.gz
+
+  release:
+    if: github.repository_owner != 'meshtastic' && inputs.publish
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Needed to create/update the Release on this repository.
+    steps:
+      - name: Download packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: meshtasticd-linux-*
+          path: ./output
+          merge-multiple: true
+
+      - name: Show downloaded files
+        run: ls -lR ./output
+
+      - name: Create/update release on this repository
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: ${{ inputs.draft }}
+          prerelease: true
+          append_body: true
+          tag_name: fork-v${{ needs.version.outputs.long }}
+          name: Fork build ${{ needs.version.outputs.long }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            ### Linux
+            `meshtasticd-linux-<arch>-<debian>-<env>-${{ needs.version.outputs.long }}.tar.gz` added by run ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}. Pick `trixie` for Raspberry Pi OS 13 or `bookworm` for 12, and `native-tft` for MUI or `native` without it. Runtime libraries: `sudo apt install $(cat apt-packages.txt)`.
+          files: ./output/*.tar.gz
