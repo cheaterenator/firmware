@@ -2,6 +2,28 @@
 
 Fork-specific changes on top of upstream Meshtastic. Upstream release notes live in `debian/changelog`.
 
+## 2027-01-02
+
+### Changed
+
+- Merged upstream `develop` up to 2a21e6da4 (21 commits since 30ff12ee1). No conflicts, all fork changes are kept. What it
+  brings:
+  - LR11x0: a damaged frame could make the chip read every later frame 4 bytes early until it was reset. The firmware now
+    restarts RX or resets the chip, and no longer wipes the next frame while reading the current one. Frames addressed to node
+    0 are dropped on every radio.
+  - MQTT downlink: a packet is accepted only if the channel it actually decodes on has downlink enabled. Before, only the
+    channel named in the topic was checked.
+  - Key verification with a node whose key is not known yet has one more step: the other side confirms the security number
+    before the final prompt. An older node can no longer start such a first verification with an updated one; the other way
+    round still works.
+  - nRF52: builds use GCC 14, and packets over 240 bytes are encrypted in software instead of by the CC310.
+  - On boards with a raised cutoff a deeply discharged battery no longer reads as absent, so the low-battery shutdown works.
+  - Retransmissions no longer touch a pending record that the send itself has freed.
+  - Web server: file requests stay inside the web root and node names are escaped. The bundled web client is 2.8.3.
+  - Local ESP32 builds lock each other out (`extra_scripts/build_guard.py`), so two checkouts can no longer mix framework libs.
+  - MeshPager X2 fixes (barometer, compass, battery curve, keys), +8 dBm BLE on the MeshTracker X1, no web server on the
+    Cardputer ADV.
+
 ## 2026-12-27
 
 ### Changed
